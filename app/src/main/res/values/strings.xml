@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GST Billing</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_new_invoice">New Invoice</string>
+    <string name="nav_clients">Clients</string>
+    <string name="nav_products">Products</string>
+    <string name="nav_purchases">Purchases</string>
+    <string name="nav_expenses">Expenses</string>
+    <string name="nav_receipts">Receipts</string>
+    <string name="nav_cashbook">Cash &amp; Bank</string>
+    <string name="nav_recurring">Recurring</string>
+    <string name="nav_gst_returns">GST Returns</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_income_tax">Income Tax</string>
+    <string name="nav_settings">Settings</string>
+    <string name="cd_open_menu">Open navigation menu</string>
+    <string name="cd_toggle_theme">Toggle dark mode</string>
+    <string name="cd_switch_business">Switch business profile</string>
+    <string name="cd_notifications">View notifications</string>
+    <string name="cd_add_new">Create new</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_print">Print</string>
+</resources>

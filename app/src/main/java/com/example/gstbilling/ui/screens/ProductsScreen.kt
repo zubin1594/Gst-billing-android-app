@@ -1,0 +1,345 @@
+package com.example.gstbilling.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.gstbilling.domain.GstEngine
+import com.example.gstbilling.domain.ProductRecord
+import com.example.gstbilling.ui.BillingViewModel
+import com.example.gstbilling.ui.components.*
+import com.example.gstbilling.ui.theme.StatusOverdue
+import com.example.gstbilling.ui.theme.StatusPaid
+import com.example.gstbilling.ui.theme.StatusUnpaid
+
+@Composable
+fun ProductsScreen(viewModel: BillingViewModel) {
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val stockCfg by viewModel.stockAlertSettings.collectAsStateWithLifecycle()
+    var search by remember { mutableStateOf("") }
+    var lowStockOnly by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<ProductRecord?>(null) }
+    var adjustProduct by remember { mutableStateOf<ProductRecord?>(null) }
+
+    val lowCount = remember(products, stockCfg) {
+        products.count { it.kind != "service" && it.stock != null && it.stock <= stockCfg.threshold }
+    }
+    val stockValue = remember(products) {
+        products.filter { it.kind != "service" && it.stock != null }.sumOf { (it.stock ?: 0.0) * (if (it.purchasePrice > 0) it.purchasePrice else it.sellingPrice) }
+    }
+
+    val filtered = remember(products, search, lowStockOnly, stockCfg) {
+        val q = search.trim().lowercase()
+        products.filter { p ->
+            val matchesQ = q.isEmpty() || p.name.lowercase().contains(q) || p.hsn.lowercase().contains(q) || p.category.lowercase().contains(q)
+            val matchesLow = !lowStockOnly || (p.kind != "service" && p.stock != null && p.stock <= stockCfg.threshold)
+            matchesQ && matchesLow
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                StatKpiCard(
+                    label = "Catalog Items",
+                    value = products.size.toString(),
+                    subtitle = "$lowCount low stock",
+                    accentColor = if (lowCount > 0) StatusUnpaid else StatusPaid,
+                    icon = Icons.Default.Inventory2,
+                    modifier = Modifier.weight(1f)
+                )
+                StatKpiCard(
+                    label = "Stock Valuation",
+                    value = GstEngine.formatCurrency(stockValue),
+                    icon = Icons.Default.Assessment,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SearchBarField(
+                        query = search,
+                        onQueryChange = { search = it },
+                        placeholder = "Search product, HSN/SAC, category...",
+                        modifier = Modifier.weight(1f),
+                        tag = "products_search"
+                    )
+                    FilledIconButton(
+                        onClick = { editingProduct = ProductRecord() },
+                        modifier = Modifier.size(52.dp).testTag("add_product_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Product")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !lowStockOnly,
+                        onClick = { lowStockOnly = false },
+                        label = { Text("All (${products.size})") }
+                    )
+                    FilterChip(
+                        selected = lowStockOnly,
+                        onClick = { lowStockOnly = true },
+                        label = { Text("Low Stock ($lowCount)") }
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Default.Inventory2,
+                    title = "No products or services yet",
+                    subtitle = "Add your catalog items with HSN/SAC codes, GST rates, and opening stock.",
+                    actionLabel = "Add Product",
+                    onAction = { editingProduct = ProductRecord() }
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { p ->
+                val isLow = p.kind != "service" && p.stock != null && p.stock <= stockCfg.threshold
+                val isOut = p.kind != "service" && p.stock != null && p.stock <= 0.0
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, if (isOut) StatusOverdue else MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    if (p.kind == "service") {
+                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                            Text("Service", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        }
+                                    }
+                                }
+                                Text(
+                                    "HSN: ${p.hsn.ifBlank { "—" }} • GST ${p.taxPercent.toInt()}% • ${p.unit}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(GstEngine.formatCurrency(p.sellingPrice), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                if (p.purchasePrice > 0) {
+                                    Text("Buy: ${GstEngine.formatCurrency(p.purchasePrice)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val stockText = when {
+                                p.kind == "service" -> "Service (no stock)"
+                                p.stock == null -> "Stock not tracked"
+                                p.stock <= 0.0 -> "Out of stock (0 ${p.unit})"
+                                else -> "In stock: ${p.stock} ${p.unit}"
+                            }
+                            Text(
+                                stockText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = when {
+                                    isOut -> StatusOverdue
+                                    isLow -> StatusUnpaid
+                                    else -> StatusPaid
+                                }
+                            )
+                            Row {
+                                if (p.kind != "service") {
+                                    TextButton(onClick = { adjustProduct = p }) { Text("Adjust") }
+                                }
+                                IconButton(onClick = { editingProduct = p }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit product")
+                                }
+                                IconButton(onClick = { viewModel.deleteProduct(p.id) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete product", tint = StatusOverdue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingProduct?.let { prod ->
+        ProductFormDialog(
+            initial = prod,
+            onDismiss = { editingProduct = null },
+            onSave = { viewModel.saveProduct(it); editingProduct = null }
+        )
+    }
+
+    adjustProduct?.let { prod ->
+        var deltaText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adjustProduct = null },
+            title = { Text("Adjust Stock: ${prod.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current stock: ${prod.stock ?: 0.0} ${prod.unit}", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = deltaText,
+                        onValueChange = { deltaText = it },
+                        label = { Text("Add (+) or Remove (-) Qty") },
+                        placeholder = { Text("e.g. 10 or -3") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val delta = deltaText.toDoubleOrNull() ?: 0.0
+                    if (delta != 0.0) viewModel.adjustStock(prod.id, delta)
+                    adjustProduct = null
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { adjustProduct = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun ProductFormDialog(
+    initial: ProductRecord,
+    onDismiss: () -> Unit,
+    onSave: (ProductRecord) -> Unit
+) {
+    var kind by remember { mutableStateOf(initial.kind) }
+    var name by remember { mutableStateOf(initial.name) }
+    var hsn by remember { mutableStateOf(initial.hsn) }
+    var sellingPrice by remember { mutableStateOf(if (initial.sellingPrice > 0) initial.sellingPrice.toString() else "") }
+    var purchasePrice by remember { mutableStateOf(if (initial.purchasePrice > 0) initial.purchasePrice.toString() else "") }
+    var mrp by remember { mutableStateOf(if (initial.mrp > 0) initial.mrp.toString() else "") }
+    var taxPercent by remember { mutableStateOf(initial.taxPercent) }
+    var unit by remember { mutableStateOf(initial.unit.ifBlank { "Pcs" }) }
+    var stockText by remember { mutableStateOf(initial.stock?.toString() ?: "") }
+    var category by remember { mutableStateOf(initial.category) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.id.isBlank()) "Add Product / Service" else "Edit Item") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = kind == "goods", onClick = { kind = "goods" }, label = { Text("Goods") })
+                    FilterChip(selected = kind == "service", onClick = { kind = "service" }, label = { Text("Service") })
+                }
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = hsn, onValueChange = { hsn = it }, label = { Text(if (kind == "service") "SAC Code" else "HSN Code") }, singleLine = true, modifier = Modifier.weight(1f))
+                    DropdownSelector(label = "Unit", selectedLabel = unit, options = GstEngine.DEFAULT_UNITS.map { it to it }, onSelect = { unit = it }, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = sellingPrice,
+                        onValueChange = { sellingPrice = it },
+                        label = { Text("Selling Price *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = purchasePrice,
+                        onValueChange = { purchasePrice = it },
+                        label = { Text("Purchase Price") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DropdownSelector(
+                        label = "GST Rate",
+                        selectedLabel = "${taxPercent.toInt()}%",
+                        options = GstEngine.GST_RATES.map { it to "${if (it == it.toInt().toDouble()) it.toInt() else it}%" },
+                        onSelect = { taxPercent = it },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = mrp,
+                        onValueChange = { mrp = it },
+                        label = { Text("MRP (opt)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (kind != "service") {
+                    OutlinedTextField(
+                        value = stockText,
+                        onValueChange = { stockText = it },
+                        label = { Text("Stock Qty (leave blank if untracked)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onSave(
+                            initial.copy(
+                                kind = kind,
+                                name = name.trim(),
+                                hsn = hsn.trim(),
+                                sellingPrice = sellingPrice.toDoubleOrNull() ?: 0.0,
+                                purchasePrice = purchasePrice.toDoubleOrNull() ?: 0.0,
+                                mrp = mrp.toDoubleOrNull() ?: 0.0,
+                                taxPercent = taxPercent,
+                                unit = unit,
+                                stock = if (kind == "service") null else stockText.toDoubleOrNull(),
+                                category = category.trim()
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("save_product_button")
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

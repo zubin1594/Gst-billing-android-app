@@ -1,0 +1,373 @@
+package com.example.gstbilling.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.gstbilling.domain.BusinessProfile
+import com.example.gstbilling.domain.GstEngine
+import com.example.gstbilling.domain.InvoiceNumberSettings
+import com.example.gstbilling.domain.StockAlertSettings
+import com.example.gstbilling.ui.BillingViewModel
+import com.example.gstbilling.ui.components.DropdownSelector
+import com.example.gstbilling.ui.components.SectionCard
+import com.example.gstbilling.ui.theme.StatusOverdue
+import com.example.gstbilling.ui.theme.StatusPaid
+import com.example.gstbilling.utils.InvoicePdfGenerator
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(viewModel: BillingViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val profile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val allProfiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
+    val numSettings by viewModel.numberSettings.collectAsStateWithLifecycle()
+    val stockSettings by viewModel.stockAlertSettings.collectAsStateWithLifecycle()
+
+    var draftProfile by remember(profile.id, profile.businessName, profile.gstin) { mutableStateOf(profile) }
+    var draftNum by remember(numSettings) { mutableStateOf(numSettings) }
+    var draftStock by remember(stockSettings) { mutableStateOf(stockSettings) }
+    var showNewBusinessDialog by remember { mutableStateOf(false) }
+
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                viewModel.importBackupJson(raw)
+            }.onFailure { viewModel.notify("Could not read backup file") }
+        }
+    }
+
+    val decoded = remember(draftProfile.gstin) { GstEngine.decodeGstin(draftProfile.gstin) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Multi-Business Profile Switcher
+        item {
+            SectionCard(
+                title = "Business Profiles (${allProfiles.size})",
+                subtitle = "Keep separate books for multiple companies / GSTINs",
+                trailing = {
+                    TextButton(onClick = { showNewBusinessDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                }
+            ) {
+                allProfiles.forEach { bp ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(bp.businessName.ifBlank { "Default Business" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(bp.gstin.ifBlank { bp.state.ifBlank { "No GSTIN yet" } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (bp.id == profile.id) {
+                            AssistChip(onClick = {}, label = { Text("Active") })
+                        } else {
+                            Row {
+                                TextButton(onClick = { viewModel.switchProfile(bp.id) }) { Text("Switch") }
+                                if (allProfiles.size > 1) {
+                                    IconButton(onClick = { viewModel.deleteProfile(bp.id) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete profile", tint = StatusOverdue)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Active Business Details Form
+        item {
+            SectionCard(title = "Business Details & Bank Info") {
+                OutlinedTextField(
+                    value = draftProfile.businessName,
+                    onValueChange = { draftProfile = draftProfile.copy(businessName = it) },
+                    label = { Text("Business / Trade Name *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_business_name")
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draftProfile.gstin,
+                    onValueChange = { raw ->
+                        val clean = raw.uppercase().take(15)
+                        val dec = GstEngine.decodeGstin(clean)
+                        draftProfile = draftProfile.copy(
+                            gstin = clean,
+                            state = if (dec.stateName.isNotEmpty()) dec.stateName else draftProfile.state,
+                            pan = if (dec.pan.isNotEmpty()) dec.pan else draftProfile.pan
+                        )
+                    },
+                    label = { Text("GSTIN (15 chars)") },
+                    supportingText = {
+                        if (draftProfile.gstin.isNotBlank()) {
+                            Text(
+                                if (decoded.valid) "Valid GSTIN • ${decoded.stateName}" else "Invalid GSTIN format",
+                                color = if (decoded.valid) StatusPaid else StatusOverdue
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                DropdownSelector(
+                    label = "Business State *",
+                    selectedLabel = draftProfile.state.ifBlank { "Select State" },
+                    options = GstEngine.INDIAN_STATES.map { it to it },
+                    onSelect = { draftProfile = draftProfile.copy(state = it) }
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draftProfile.address,
+                    onValueChange = { draftProfile = draftProfile.copy(address = it) },
+                    label = { Text("Business Address") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftProfile.phone,
+                        onValueChange = { draftProfile = draftProfile.copy(phone = it) },
+                        label = { Text("Phone") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draftProfile.email,
+                        onValueChange = { draftProfile = draftProfile.copy(email = it) },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Bank & UPI Details (Printed on Invoices)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = draftProfile.bankName,
+                    onValueChange = { draftProfile = draftProfile.copy(bankName = it) },
+                    label = { Text("Bank Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftProfile.accountNumber,
+                        onValueChange = { draftProfile = draftProfile.copy(accountNumber = it) },
+                        label = { Text("Account Number") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draftProfile.ifsc,
+                        onValueChange = { draftProfile = draftProfile.copy(ifsc = it.uppercase()) },
+                        label = { Text("IFSC Code") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draftProfile.upiId,
+                    onValueChange = { draftProfile = draftProfile.copy(upiId = it) },
+                    label = { Text("UPI ID (e.g. business@upi)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { viewModel.saveProfile(draftProfile) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_profile_button")
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save Business Profile")
+                }
+            }
+        }
+
+        // Invoice Numbering Settings
+        item {
+            SectionCard(title = "Invoice Numbering") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftNum.brandPrefix,
+                        onValueChange = { draftNum = draftNum.copy(brandPrefix = it.uppercase()) },
+                        label = { Text("Prefix (blank = INV)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draftNum.startNumber.toString(),
+                        onValueChange = { draftNum = draftNum.copy(startNumber = it.toIntOrNull()?.coerceAtLeast(1) ?: 1) },
+                        label = { Text("Start From") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.7f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Include Financial Year (e.g. 2026-27)", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = draftNum.showFinYear, onCheckedChange = { draftNum = draftNum.copy(showFinYear = it) })
+                }
+                Text(
+                    "Preview: ${GstEngine.formatDocNumber(draftNum, "INV", draftNum.startNumber)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = { viewModel.saveNumberSettings(draftNum) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save Numbering") }
+            }
+        }
+
+        // Appearance & Alerts
+        item {
+            SectionCard(title = "Appearance & Stock Alerts") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Dark Mode", style = MaterialTheme.typography.bodyLarge)
+                    Switch(
+                        checked = darkMode,
+                        onCheckedChange = { viewModel.setDarkMode(it) },
+                        modifier = Modifier.testTag("settings_dark_mode_switch")
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Low-Stock Alerts", style = MaterialTheme.typography.bodyLarge)
+                    Switch(
+                        checked = draftStock.enabled,
+                        onCheckedChange = {
+                            draftStock = draftStock.copy(enabled = it)
+                            viewModel.saveStockAlertSettings(draftStock)
+                        }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = draftStock.threshold.toString(),
+                    onValueChange = {
+                        val t = it.toIntOrNull()?.coerceAtLeast(0) ?: 5
+                        draftStock = draftStock.copy(threshold = t)
+                        viewModel.saveStockAlertSettings(draftStock)
+                    },
+                    label = { Text("Low-Stock Alert Threshold") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // Backup & Restore
+        item {
+            SectionCard(
+                title = "Data Backup & Restore (100% Offline)",
+                subtitle = "All your invoices, clients, products, purchases, expenses, and cash entries are stored locally on this device."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val jsonStr = viewModel.exportBackupJson()
+                                InvoicePdfGenerator.writeAndShareTextFile(
+                                    context,
+                                    "GST_Billing_Backup_${GstEngine.localToday()}.json",
+                                    jsonStr
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("export_backup_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export JSON")
+                    }
+                    OutlinedButton(
+                        onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("import_backup_button")
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Restore")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewBusinessDialog) {
+        var newName by remember { mutableStateOf("") }
+        var newGstin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewBusinessDialog = false },
+            title = { Text("Add Business Profile") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Business Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newGstin, onValueChange = { newGstin = it.uppercase().take(15) }, label = { Text("GSTIN (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (newName.isNotBlank()) {
+                        val dec = GstEngine.decodeGstin(newGstin)
+                        viewModel.saveProfile(
+                            BusinessProfile(
+                                id = "",
+                                businessName = newName.trim(),
+                                gstin = newGstin.trim(),
+                                state = dec.stateName,
+                                pan = dec.pan,
+                                isActive = true
+                            )
+                        )
+                        showNewBusinessDialog = false
+                    }
+                }) { Text("Create & Switch") }
+            },
+            dismissButton = { TextButton(onClick = { showNewBusinessDialog = false }) { Text("Cancel") } }
+        )
+    }
+}

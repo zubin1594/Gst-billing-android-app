@@ -1,0 +1,8 @@
+{
+  "name": "GST Billing",
+  "description": "Offline-first GST billing, invoicing, inventory, purchases, expenses, cash book, GSTR-1/3B/2B returns, income tax helper, and financial reports for Indian businesses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
