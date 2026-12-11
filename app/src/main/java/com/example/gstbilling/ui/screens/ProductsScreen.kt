@@ -251,6 +251,12 @@ private fun ProductFormDialog(
     var unit by remember { mutableStateOf(initial.unit.ifBlank { "Pcs" }) }
     var stockText by remember { mutableStateOf(initial.stock?.toString() ?: "") }
     var category by remember { mutableStateOf(initial.category) }
+    var batchNo by remember { mutableStateOf(initial.batchNo) }
+    var mfgDate by remember { mutableStateOf(initial.mfgDate) }
+    var expiryDate by remember { mutableStateOf(initial.expiryDate) }
+    var serialNo by remember { mutableStateOf(initial.serialNo) }
+    var isManufactured by remember { mutableStateOf(initial.isManufactured) }
+    var rawMaterialNotes by remember { mutableStateOf(initial.rawMaterialNotes) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -314,7 +320,31 @@ private fun ProductFormDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Item Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (kind != "service") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = batchNo, onValueChange = { batchNo = it }, label = { Text("Batch No") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = serialNo, onValueChange = { serialNo = it }, label = { Text("Serial No") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = mfgDate, onValueChange = { mfgDate = it }, label = { Text("Mfg Date") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = expiryDate, onValueChange = { expiryDate = it }, label = { Text("Expiry Date") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    FilterChip(
+                        selected = isManufactured,
+                        onClick = { isManufactured = !isManufactured },
+                        label = { Text("Manufactured / Finished Goods") }
+                    )
+                    if (isManufactured) {
+                        OutlinedTextField(
+                            value = rawMaterialNotes,
+                            onValueChange = { rawMaterialNotes = it },
+                            label = { Text("Raw Materials / BOM Notes") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -332,7 +362,13 @@ private fun ProductFormDialog(
                                 taxPercent = taxPercent,
                                 unit = unit,
                                 stock = if (kind == "service") null else stockText.toDoubleOrNull(),
-                                category = category.trim()
+                                category = category.trim(),
+                                batchNo = batchNo.trim(),
+                                mfgDate = mfgDate.trim(),
+                                expiryDate = expiryDate.trim(),
+                                serialNo = serialNo.trim(),
+                                isManufactured = isManufactured,
+                                rawMaterialNotes = rawMaterialNotes.trim()
                             )
                         )
                     }

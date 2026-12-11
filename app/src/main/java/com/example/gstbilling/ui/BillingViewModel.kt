@@ -222,6 +222,44 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         }
     }
 
+    fun startNewExportInvoice(onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            val prof = activeProfile.value
+            val today = GstEngine.localToday()
+            val type = InvoiceType.EXPORT_INVOICE
+            val nextNo = repo.peekNextDocNumber(type.prefix, prof.id, type, today)
+            val options = InvoiceOptions(
+                showGst = true,
+                isLut = true,
+                lutArn = prof.lutArn,
+                currency = "USD",
+                exchangeRate = 84.0
+            )
+            _editingBill.value = BillDocument(
+                id = "",
+                profileId = prof.id,
+                invoiceNumber = nextNo,
+                invoiceType = type.key,
+                invoiceDate = today,
+                dueDate = java.time.LocalDate.now().plusDays(30).toString(),
+                clientCountry = "United States",
+                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = 18.0)),
+                options = options,
+                orderDetails = InvoiceOrderDetails(
+                    exportType = "WOPAY",
+                    countryOfOrigin = "India",
+                    countryOfDestination = "United States",
+                    incoterms = "FOB",
+                    iecCode = prof.iecCode,
+                    adCode = prof.adCode,
+                    swiftCode = prof.swiftCode
+                ),
+                terms = prof.termsDefault
+            )
+            onReady()
+        }
+    }
+
     fun editExistingBill(bill: BillDocument, onReady: () -> Unit = {}) {
         _editingBill.value = bill
         onReady()

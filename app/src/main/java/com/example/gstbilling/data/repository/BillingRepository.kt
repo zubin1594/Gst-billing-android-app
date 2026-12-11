@@ -344,15 +344,36 @@ class BillingRepository(
 
     suspend fun deleteProduct(id: String) = dao.deleteProduct(id)
 
-    // ---- Purchases ----
+    // ---- Purchases (with automatic stock sync for linked products) ----
     suspend fun savePurchase(purchase: PurchaseRecord): PurchaseRecord {
         val id = purchase.id.ifBlank { "pur_${UUID.randomUUID().toString().take(8)}" }
-        val saved = purchase.copy(id = id)
+        val existing = dao.getPurchaseById(id)?.let {
+            runCatching { json.decodeFromString<PurchaseRecord>(it.payloadJson) }.getOrNull()
+        }
+        val prevStock = existing?.stockApplied ?: emptyMap()
+        val nextStock = mutableMapOf<String, Double>()
+        purchase.items.forEach { item ->
+            if (item.productId.isNotBlank() && item.quantity > 0.0) {
+                nextStock[item.productId] = GstEngine.r2((nextStock[item.productId] ?: 0.0) + item.quantity)
+            }
+        }
+        val delta = GstEngine.stockDelta(prevStock, nextStock)
+        applyStockDelta(delta)
+
+        val saved = purchase.copy(id = id, stockApplied = nextStock)
         dao.upsertPurchase(saved.toEntity(json.encodeToString(saved)))
         return saved
     }
 
-    suspend fun deletePurchase(id: String) = dao.deletePurchase(id)
+    suspend fun deletePurchase(id: String) {
+        val existing = dao.getPurchaseById(id)?.let {
+            runCatching { json.decodeFromString<PurchaseRecord>(it.payloadJson) }.getOrNull()
+        }
+        if (existing != null && existing.stockApplied.isNotEmpty()) {
+            applyStockDelta(existing.stockApplied.mapValues { -it.value })
+        }
+        dao.deletePurchase(id)
+    }
 
     // ---- Expenses ----
     suspend fun saveExpense(expense: ExpenseRecord): ExpenseRecord {
@@ -486,12 +507,14 @@ class BillingRepository(
 // ---- Mappers ----
 private fun BusinessProfileEntity.toDomain() = BusinessProfile(
     id, businessName, address, state, country, gstin, pan, email, phone,
-    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive
+    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive,
+    logoBase64, iecCode, adCode, swiftCode
 )
 
 private fun BusinessProfile.toEntity() = BusinessProfileEntity(
     id, businessName, address, state, country, gstin, pan, email, phone,
-    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive
+    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive,
+    logoBase64, iecCode, adCode, swiftCode
 )
 
 private fun BillDocument.toEntity(payload: String) = InvoiceEntity(
@@ -508,11 +531,13 @@ private fun ClientRecord.toEntity() = ClientEntity(
 )
 
 private fun ProductEntity.toDomain() = ProductRecord(
-    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand
+    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand,
+    batchNo, mfgDate, expiryDate, serialNo, isManufactured, rawMaterialNotes
 )
 
 private fun ProductRecord.toEntity() = ProductEntity(
-    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand
+    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand,
+    batchNo, mfgDate, expiryDate, serialNo, isManufactured, rawMaterialNotes
 )
 
 private fun PurchaseRecord.toEntity(payload: String) = PurchaseEntity(

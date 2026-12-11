@@ -72,6 +72,15 @@ object GstEngine {
         "JPY" to "¥"
     )
 
+    val INCOTERMS = listOf("FOB", "CIF", "CFR", "EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP")
+
+    val EXPORT_COUNTRIES = listOf(
+        "United States", "United Kingdom", "United Arab Emirates", "Singapore", "Germany",
+        "Australia", "Canada", "France", "Netherlands", "Japan", "Saudi Arabia",
+        "Qatar", "Oman", "Kuwait", "Malaysia", "Thailand", "Sri Lanka", "Nepal",
+        "Bangladesh", "South Africa", "Italy", "Spain", "Switzerland", "Other"
+    )
+
     val INDIAN_STATES = listOf(
         "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
         "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand",
@@ -132,6 +141,10 @@ object GstEngine {
 
     data class FyOption(val label: String, val value: String, val from: String, val to: String)
 
+    data class MonthOption(val label: String, val value: String, val fp: String, val from: String, val to: String)
+
+    data class QuarterOption(val label: String, val value: String, val from: String, val to: String)
+
     fun getFyOptions(count: Int = 5): List<FyOption> {
         val now = LocalDate.now()
         val currentStart = if (now.monthValue >= 4) now.year else now.year - 1
@@ -146,6 +159,38 @@ object GstEngine {
                 to = "${y + 1}-03-31"
             )
         }
+    }
+
+    fun getMonthOptions(monthsBack: Int = 24): List<MonthOption> {
+        val now = LocalDate.now().withDayOfMonth(1)
+        val labelFmt = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+        return (0 until monthsBack).map { i ->
+            val start = now.minusMonths(i.toLong())
+            val end = start.withDayOfMonth(start.lengthOfMonth())
+            val mm = start.monthValue.toString().padStart(2, '0')
+            MonthOption(
+                label = start.format(labelFmt),
+                value = "${start.year}-$mm",
+                fp = "$mm${start.year}",
+                from = start.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                to = end.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            )
+        }
+    }
+
+    fun getQuarterOptions(): List<QuarterOption> {
+        val now = LocalDate.now()
+        val fyStart = if (now.monthValue >= 4) now.year else now.year - 1
+        val nextY = fyStart + 1
+        val prevStart = fyStart - 1
+        return listOf(
+            QuarterOption("Q1 (Apr–Jun $fyStart)", "Q1_$fyStart", "$fyStart-04-01", "$fyStart-06-30"),
+            QuarterOption("Q2 (Jul–Sep $fyStart)", "Q2_$fyStart", "$fyStart-07-01", "$fyStart-09-30"),
+            QuarterOption("Q3 (Oct–Dec $fyStart)", "Q3_$fyStart", "$fyStart-10-01", "$fyStart-12-31"),
+            QuarterOption("Q4 (Jan–Mar $nextY)", "Q4_$nextY", "$nextY-01-01", "$nextY-03-31"),
+            QuarterOption("Prev Q4 (Jan–Mar $fyStart)", "Q4_$fyStart", "$fyStart-01-01", "$fyStart-03-31"),
+            QuarterOption("Prev Q3 (Oct–Dec $prevStart)", "Q3_$prevStart", "$prevStart-10-01", "$prevStart-12-31")
+        )
     }
 
     fun getStateCode(stateOrGstin: String?): String {
@@ -639,7 +684,9 @@ object GstEngine {
     fun buildGstr1Summary(bills: List<BillDocument>): Gstr1Summary {
         val active = bills.filter {
             it.trashedAt == null && it.status != "cancelled" &&
-                (it.invoiceType == InvoiceType.TAX_INVOICE.key || it.invoiceType == InvoiceType.CREDIT_NOTE.key)
+                (it.invoiceType == InvoiceType.TAX_INVOICE.key ||
+                    it.invoiceType == InvoiceType.EXPORT_INVOICE.key ||
+                    it.invoiceType == InvoiceType.CREDIT_NOTE.key)
         }
         val b2b = mutableListOf<BillDocument>()
         val b2cl = mutableListOf<BillDocument>()
@@ -652,7 +699,8 @@ object GstEngine {
                 cdnr += b
                 continue
             }
-            val isExport = b.clientCountry.isNotBlank() && !b.clientCountry.equals("India", ignoreCase = true)
+            val isExport = b.invoiceType == InvoiceType.EXPORT_INVOICE.key ||
+                (b.clientCountry.isNotBlank() && !b.clientCountry.equals("India", ignoreCase = true))
             val hasGstin = decodeGstin(b.clientGstin).valid
             when {
                 isExport -> exports += b
@@ -772,6 +820,43 @@ object GstEngine {
             b2bArr.put(supObj)
         }
         root.put("b2b", b2bArr)
+
+        // Exports Table 6A (WPAY / WOPAY)
+        val expArr = JSONArray()
+        summary.exportBills.groupBy { if (it.options.isLut || it.orderDetails.exportType == "WOPAY") "WOPAY" else "WPAY" }.forEach { (expType, list) ->
+            val grp = JSONObject()
+            grp.put("exp_typ", expType)
+            val invArr = JSONArray()
+            list.forEach { bill ->
+                val inv = JSONObject()
+                val rate = if (bill.options.currency != "INR" && bill.options.exchangeRate > 0) bill.options.exchangeRate else 1.0
+                inv.put("inum", bill.invoiceNumber)
+                val d = parseDateOrNull(bill.invoiceDate)
+                inv.put("idt", d?.format(DateTimeFormatter.ofPattern("dd-MM-yyyy")) ?: bill.invoiceDate)
+                inv.put("val", r2(bill.totals.total * rate))
+                if (bill.orderDetails.portCode.isNotBlank()) inv.put("sbpcode", bill.orderDetails.portCode.uppercase(Locale.ENGLISH))
+                if (bill.orderDetails.shippingBillNo.isNotBlank()) inv.put("sbnum", bill.orderDetails.shippingBillNo)
+                if (bill.orderDetails.shippingBillDate.isNotBlank()) {
+                    val sbd = parseDateOrNull(bill.orderDetails.shippingBillDate)
+                    inv.put("sbdt", sbd?.format(DateTimeFormatter.ofPattern("dd-MM-yyyy")) ?: bill.orderDetails.shippingBillDate)
+                }
+                val itms = JSONArray()
+                bill.items.forEachIndexed { idx, item ->
+                    val comp = bill.totals.lines.getOrNull(idx)
+                    val det = JSONObject()
+                    det.put("txval", r2((comp?.taxable ?: 0.0) * rate))
+                    det.put("rt", item.taxPercent)
+                    det.put("iamt", if (expType == "WPAY") r2((comp?.tax ?: 0.0) * rate) else 0.0)
+                    det.put("csamt", r2((comp?.cess ?: 0.0) * rate))
+                    itms.put(det)
+                }
+                inv.put("itms", itms)
+                invArr.put(inv)
+            }
+            grp.put("inv", invArr)
+            expArr.put(grp)
+        }
+        root.put("exp", expArr)
 
         // HSN Summary Table 12
         val hsnObj = JSONObject()

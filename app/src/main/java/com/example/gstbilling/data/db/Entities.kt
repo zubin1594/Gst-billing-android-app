@@ -20,7 +20,11 @@ data class BusinessProfileEntity(
     val upiId: String,
     val lutArn: String,
     val termsDefault: String,
-    val isActive: Boolean
+    val isActive: Boolean,
+    val logoBase64: String = "",
+    val iecCode: String = "",
+    val adCode: String = "",
+    val swiftCode: String = ""
 )
 
 @Entity(tableName = "invoices")
@@ -73,7 +77,13 @@ data class ProductEntity(
     val unit: String,
     val stock: Double?,
     val category: String,
-    val brand: String
+    val brand: String,
+    val batchNo: String = "",
+    val mfgDate: String = "",
+    val expiryDate: String = "",
+    val serialNo: String = "",
+    val isManufactured: Boolean = false,
+    val rawMaterialNotes: String = ""
 )
 
 @Entity(tableName = "purchases")

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
@@ -71,53 +72,91 @@ object InvoicePdfGenerator {
         // Top accent stripe
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 8f, accentBarPaint)
 
-        var y = 34f
+        var y = 32f
         val docType = InvoiceType.fromKey(bill.invoiceType)
+        val isExportInvoice = docType == InvoiceType.EXPORT_INVOICE ||
+            (bill.clientCountry.isNotBlank() && !bill.clientCountry.equals("India", ignoreCase = true))
 
-        // Left: Business Name & Details
-        canvas.drawText(profile.businessName.ifBlank { "Your Business" }, MARGIN, y, titlePaint)
+        // Left: Optional Business Logo + Business Name & Details
+        val logoBitmap = LogoUtils.decodeBase64ToBitmap(profile.logoBase64)
+        var sellerX = MARGIN
+        var logoBottomY = y
+        if (logoBitmap != null) {
+            val logoH = 44f
+            val aspect = logoBitmap.width.toFloat() / logoBitmap.height.coerceAtLeast(1)
+            val logoW = (logoH * aspect).coerceIn(28f, 76f)
+            canvas.drawBitmap(logoBitmap, null, RectF(MARGIN, 18f, MARGIN + logoW, 18f + logoH), null)
+            sellerX = MARGIN + logoW + 10f
+            logoBottomY = 18f + logoH + 6f
+        }
+
+        canvas.drawText(profile.businessName.ifBlank { "Your Business" }, sellerX, y, titlePaint)
         // Right: Document Title
         val docTitlePaint = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT; textSize = 15f }
         canvas.drawText(docType.documentTitle, PAGE_WIDTH - MARGIN, y, docTitlePaint)
-        y += 16f
+        y += 15f
 
         if (profile.address.isNotBlank()) {
-            canvas.drawText(profile.address.take(65), MARGIN, y, mutedPaint)
-            y += 12f
+            canvas.drawText(profile.address.take(55), sellerX, y, mutedPaint)
+            y += 11f
         }
         val sellerMeta = buildList {
             if (profile.gstin.isNotBlank()) add("GSTIN: ${profile.gstin}")
             if (profile.state.isNotBlank()) add("State: ${profile.state} (${GstEngine.getStateCode(profile.state)})")
             if (profile.phone.isNotBlank()) add("Ph: ${profile.phone}")
-        }.joinToString("  |  ")
+        }.joinToString(" | ")
         if (sellerMeta.isNotBlank()) {
-            canvas.drawText(sellerMeta, MARGIN, y, mutedPaint)
-            y += 12f
+            canvas.drawText(sellerMeta.take(62), sellerX, y, mutedPaint)
+            y += 11f
         }
         if (profile.email.isNotBlank()) {
-            canvas.drawText("Email: ${profile.email}", MARGIN, y, mutedPaint)
-            y += 12f
+            canvas.drawText("Email: ${profile.email}", sellerX, y, mutedPaint)
+            y += 11f
+        }
+        if (isExportInvoice) {
+            val expCodes = buildList {
+                val iec = bill.orderDetails.iecCode.ifBlank { profile.iecCode }
+                val ad = bill.orderDetails.adCode.ifBlank { profile.adCode }
+                val lut = bill.options.lutArn.ifBlank { profile.lutArn }
+                if (iec.isNotBlank()) add("IEC: $iec")
+                if (ad.isNotBlank()) add("AD Code: $ad")
+                if (lut.isNotBlank()) add("LUT ARN: $lut")
+            }.joinToString(" | ")
+            if (expCodes.isNotBlank()) {
+                canvas.drawText(expCodes.take(65), sellerX, y, mutedPaint)
+                y += 11f
+            }
         }
 
         // Invoice metadata on right
-        var metaY = 50f
+        var metaY = 48f
         canvas.drawText("Invoice No: ${bill.invoiceNumber}", PAGE_WIDTH - MARGIN, metaY, rightBoldPaint)
-        metaY += 13f
+        metaY += 12f
         canvas.drawText("Date: ${GstEngine.formatDisplayDate(bill.invoiceDate)}", PAGE_WIDTH - MARGIN, metaY, rightRegularPaint)
-        metaY += 13f
+        metaY += 12f
         if (bill.dueDate.isNotBlank()) {
             canvas.drawText("Due Date: ${GstEngine.formatDisplayDate(bill.dueDate)}", PAGE_WIDTH - MARGIN, metaY, rightRegularPaint)
-            metaY += 13f
+            metaY += 12f
         }
-        val pos = bill.orderDetails.placeOfSupply.ifBlank { bill.clientState }
-        if (pos.isNotBlank()) {
-            canvas.drawText("Place of Supply: $pos", PAGE_WIDTH - MARGIN, metaY, rightRegularPaint)
-            metaY += 13f
+        if (isExportInvoice) {
+            val expLabel = if (bill.options.isLut || bill.orderDetails.exportType == "WOPAY") "Export under LUT (0% IGST)" else "Export with Payment of IGST"
+            canvas.drawText(expLabel, PAGE_WIDTH - MARGIN, metaY, rightBoldPaint)
+            metaY += 12f
+            if (currency != "INR" && bill.options.exchangeRate > 0) {
+                canvas.drawText("Currency: $currency (1 $currency = Rs. ${bill.options.exchangeRate})", PAGE_WIDTH - MARGIN, metaY, rightRegularPaint)
+                metaY += 12f
+            }
+        } else {
+            val pos = bill.orderDetails.placeOfSupply.ifBlank { bill.clientState }
+            if (pos.isNotBlank()) {
+                canvas.drawText("Place of Supply: $pos", PAGE_WIDTH - MARGIN, metaY, rightRegularPaint)
+                metaY += 12f
+            }
         }
 
-        y = maxOf(y, metaY) + 8f
+        y = maxOf(y, metaY, logoBottomY) + 6f
         canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-        y += 12f
+        y += 10f
 
         // Bill To Box
         val boxTop = y
@@ -141,15 +180,55 @@ object InvoicePdfGenerator {
             y += 11f
         }
         val buyerMeta = buildList {
-            if (bill.clientGstin.isNotBlank()) add("GSTIN: ${bill.clientGstin}")
+            if (bill.clientGstin.isNotBlank()) add("GSTIN/Tax ID: ${bill.clientGstin}")
             if (bill.clientState.isNotBlank()) add("State: ${bill.clientState}")
+            if (bill.clientCountry.isNotBlank() && !bill.clientCountry.equals("India", ignoreCase = true)) add("Country: ${bill.clientCountry}")
             if (bill.clientPhone.isNotBlank()) add("Ph: ${bill.clientPhone}")
         }.joinToString("  |  ")
         if (buyerMeta.isNotBlank()) {
             canvas.drawText(buyerMeta, MARGIN + 8f, y, mutedPaint)
         }
 
-        y = boxTop + 70f
+        y = boxTop + 64f
+
+        // Export & Shipping Details Box (when Export Invoice)
+        if (isExportInvoice) {
+            val od = bill.orderDetails
+            val expRow1 = buildList {
+                if (od.shippingBillNo.isNotBlank()) add("Shipping Bill: ${od.shippingBillNo}")
+                if (od.shippingBillDate.isNotBlank()) add("SB Date: ${GstEngine.formatDisplayDate(od.shippingBillDate)}")
+                if (od.portCode.isNotBlank()) add("Port Code: ${od.portCode}")
+                if (od.incoterms.isNotBlank()) add("Incoterms: ${od.incoterms}")
+            }.joinToString("  |  ")
+            val expRow2 = buildList {
+                if (od.portOfLoading.isNotBlank()) add("Loading: ${od.portOfLoading}")
+                if (od.portOfDischarge.isNotBlank()) add("Discharge: ${od.portOfDischarge}")
+                if (od.countryOfDestination.isNotBlank()) add("Dest: ${od.countryOfDestination}")
+                if (od.vesselFlightNo.isNotBlank()) add("Vessel/Flight: ${od.vesselFlightNo}")
+            }.joinToString("  |  ")
+            val expRow3 = buildList {
+                if (od.blAwbNo.isNotBlank()) add("BL/AWB: ${od.blAwbNo}")
+                if (od.containerNo.isNotBlank()) add("Container: ${od.containerNo}")
+                if (od.totalPackages.isNotBlank()) add("Pkgs: ${od.totalPackages}")
+                if (od.grossWeight.isNotBlank()) add("Gross Wt: ${od.grossWeight}")
+                if (od.netWeight.isNotBlank()) add("Net Wt: ${od.netWeight}")
+            }.joinToString("  |  ")
+            val expLines = listOf(expRow1, expRow2, expRow3).filter { it.isNotBlank() }
+            if (expLines.isNotEmpty()) {
+                val expBoxH = 14f + expLines.size * 11f + 6f
+                canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + expBoxH, boxFillPaint)
+                canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
+                canvas.drawLine(MARGIN, y + expBoxH, PAGE_WIDTH - MARGIN, y + expBoxH, linePaint)
+                var ey = y + 12f
+                canvas.drawText("EXPORT & SHIPPING DETAILS (Origin: ${od.countryOfOrigin.ifBlank { "India" }})", MARGIN + 8f, ey, boldPaint)
+                ey += 12f
+                expLines.forEach { ln ->
+                    canvas.drawText(ln.take(92), MARGIN + 8f, ey, mutedPaint)
+                    ey += 11f
+                }
+                y += expBoxH + 8f
+            }
+        }
 
         // Line Items Table Header
         val colName = MARGIN + 4f
@@ -223,6 +302,11 @@ object InvoicePdfGenerator {
         canvas.drawText(fmt(totals.total), valX, y + 4f, grandRight)
         y += 22f
 
+        if (isExportInvoice && currency != "INR" && bill.options.exchangeRate > 0) {
+            val inrTotal = GstEngine.r2(totals.total * bill.options.exchangeRate)
+            drawTotalRow("INR Equivalent (@ ${bill.options.exchangeRate})", GstEngine.formatCurrency(inrTotal, "INR", useRsPrefix = true), highlight = true)
+        }
+
         if (totals.tdsAmount > 0.0) {
             drawTotalRow("Less TDS (${bill.options.tdsSection})", "-${fmt(totals.tdsAmount)}")
             drawTotalRow("Net Receivable", fmt(totals.netReceivable), highlight = true)
@@ -234,22 +318,26 @@ object InvoicePdfGenerator {
             y += 12f
             canvas.drawText(GstEngine.numberToWords(totals.total).take(85), MARGIN, y, boldPaint)
             y += 18f
+        } else if (isExportInvoice && (bill.options.isLut || bill.orderDetails.exportType == "WOPAY")) {
+            canvas.drawText("SUPPLY MEANT FOR EXPORT UNDER BOND OR LETTER OF UNDERTAKING WITHOUT PAYMENT OF INTEGRATED TAX", MARGIN, y, mutedPaint)
+            y += 14f
         }
 
         // Bank Details & Signatory
         val footerY = maxOf(y + 8f, 690f)
         canvas.drawLine(MARGIN, footerY, PAGE_WIDTH - MARGIN, footerY, linePaint)
         var leftY = footerY + 14f
-        if (bill.options.showBankDetails && (profile.bankName.isNotBlank() || profile.accountNumber.isNotBlank() || profile.upiId.isNotBlank())) {
+        val swift = bill.orderDetails.swiftCode.ifBlank { profile.swiftCode }
+        if (bill.options.showBankDetails && (profile.bankName.isNotBlank() || profile.accountNumber.isNotBlank() || profile.upiId.isNotBlank() || swift.isNotBlank())) {
             canvas.drawText("Bank & Payment Details", MARGIN, leftY, boldPaint)
             leftY += 12f
             if (profile.bankName.isNotBlank()) {
                 canvas.drawText("Bank: ${profile.bankName}", MARGIN, leftY, mutedPaint); leftY += 11f
             }
             if (profile.accountNumber.isNotBlank()) {
-                canvas.drawText("A/c No: ${profile.accountNumber}   IFSC: ${profile.ifsc}", MARGIN, leftY, mutedPaint); leftY += 11f
+                canvas.drawText("A/c No: ${profile.accountNumber}   IFSC: ${profile.ifsc}${if (swift.isNotBlank()) "   SWIFT: $swift" else ""}", MARGIN, leftY, mutedPaint); leftY += 11f
             }
-            if (profile.upiId.isNotBlank()) {
+            if (profile.upiId.isNotBlank() && !isExportInvoice) {
                 canvas.drawText("UPI ID: ${profile.upiId}", MARGIN, leftY, mutedPaint); leftY += 11f
             }
         }
@@ -275,6 +363,7 @@ object InvoicePdfGenerator {
         }
 
         doc.finishPage(page)
+        logoBitmap?.recycle()
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = bill.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -313,9 +402,17 @@ object InvoicePdfGenerator {
 
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 8f, Paint().apply { color = primaryColor })
         var y = 38f
-        canvas.drawText(profile.businessName.ifBlank { "Your Business" }, MARGIN, y, titlePaint)
+        val rLogo = LogoUtils.decodeBase64ToBitmap(profile.logoBase64)
+        var titleX = MARGIN
+        if (rLogo != null) {
+            val lh = 34f
+            val lw = (lh * rLogo.width.toFloat() / rLogo.height.coerceAtLeast(1)).coerceIn(24f, 64f)
+            canvas.drawBitmap(rLogo, null, RectF(MARGIN, 18f, MARGIN + lw, 18f + lh), null)
+            titleX = MARGIN + lw + 10f
+        }
+        canvas.drawText(profile.businessName.ifBlank { "Your Business" }, titleX, y, titlePaint)
         canvas.drawText("PAYMENT RECEIPT", PAGE_WIDTH - MARGIN, y, Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT })
-        y += 22f
+        y += 28f
         canvas.drawText("Receipt No: ${receipt.receiptNo}", MARGIN, y, boldPaint)
         canvas.drawText("Date: ${GstEngine.formatDisplayDate(receipt.date)}", PAGE_WIDTH - MARGIN, y, rightBold)
         y += 24f
@@ -340,6 +437,7 @@ object InvoicePdfGenerator {
         canvas.drawText("Authorized Signatory", PAGE_WIDTH - MARGIN, y, rightBold)
 
         doc.finishPage(page)
+        rLogo?.recycle()
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = receipt.receiptNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = File(dir, "Receipt_${safeName}.pdf")

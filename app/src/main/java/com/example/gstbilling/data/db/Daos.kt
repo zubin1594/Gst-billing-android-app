@@ -76,6 +76,9 @@ interface BillingDao {
     @Query("SELECT * FROM purchases")
     suspend fun getAllPurchases(): List<PurchaseEntity>
 
+    @Query("SELECT * FROM purchases WHERE id = :id LIMIT 1")
+    suspend fun getPurchaseById(id: String): PurchaseEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPurchase(purchase: PurchaseEntity)
 

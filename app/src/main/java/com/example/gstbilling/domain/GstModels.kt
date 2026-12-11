@@ -19,7 +19,8 @@ enum class InvoiceType(
     BILL_OF_SUPPLY("bill-of-supply", "Bill of Supply (No GST)", "BOS", "BILL OF SUPPLY", false, true, -1),
     COMPOSITION("composition", "Composition (Bill of Supply)", "COMP", "BILL OF SUPPLY", false, true, -1),
     CREDIT_NOTE("credit-note", "Credit Note", "CN", "CREDIT NOTE", true, false, 1),
-    DELIVERY_CHALLAN("delivery-challan", "Delivery Challan", "DC", "DELIVERY CHALLAN", false, false, -1);
+    DELIVERY_CHALLAN("delivery-challan", "Delivery Challan", "DC", "DELIVERY CHALLAN", false, false, -1),
+    EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", true, true, -1);
 
     companion object {
         fun fromKey(key: String?): InvoiceType =
@@ -44,7 +45,11 @@ data class InvoiceLineItem(
     val billDiscShare: Double = 0.0,
     val taxPercent: Double = 18.0,
     val cessPercent: Double = 0.0,
-    val returnCondition: String = "Good"
+    val returnCondition: String = "Good",
+    val category: String = "",
+    val batchNo: String = "",
+    val expiryDate: String = "",
+    val serialNo: String = ""
 )
 
 @Serializable
@@ -100,7 +105,27 @@ data class InvoiceOrderDetails(
     val dispatchedThrough: String = "",
     val destination: String = "",
     val paymentTerms: String = "",
-    val deliveryTerms: String = ""
+    val deliveryTerms: String = "",
+    // Export Invoice specific fields
+    val exportType: String = "WOPAY", // WOPAY (LUT / Bond 0%) | WPAY (With Payment of IGST)
+    val shippingBillNo: String = "",
+    val shippingBillDate: String = "",
+    val portCode: String = "",
+    val portOfLoading: String = "",
+    val portOfDischarge: String = "",
+    val countryOfOrigin: String = "India",
+    val countryOfDestination: String = "",
+    val incoterms: String = "FOB",
+    val vesselFlightNo: String = "",
+    val containerNo: String = "",
+    val blAwbNo: String = "",
+    val iecCode: String = "",
+    val adCode: String = "",
+    val swiftCode: String = "",
+    val grossWeight: String = "",
+    val netWeight: String = "",
+    val totalPackages: String = "",
+    val shippingMarks: String = ""
 )
 
 @Serializable
@@ -162,7 +187,11 @@ data class BusinessProfile(
     val upiId: String = "",
     val lutArn: String = "",
     val termsDefault: String = "1. Goods once sold will not be taken back.\n2. Interest @ 18% p.a. will be charged if payment is not made within due date.\n3. Subject to local jurisdiction.",
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val logoBase64: String = "",
+    val iecCode: String = "",
+    val adCode: String = "",
+    val swiftCode: String = ""
 )
 
 @Serializable
@@ -196,7 +225,13 @@ data class ProductRecord(
     val unit: String = "Pcs",
     val stock: Double? = null, // null means untracked or service
     val category: String = "",
-    val brand: String = ""
+    val brand: String = "",
+    val batchNo: String = "",
+    val mfgDate: String = "",
+    val expiryDate: String = "",
+    val serialNo: String = "",
+    val isManufactured: Boolean = false,
+    val rawMaterialNotes: String = ""
 )
 
 @Serializable
@@ -238,9 +273,15 @@ data class PurchaseItem(
     val unit: String = "Pcs",
     val rate: Double = 0.0,
     val discount: Double = 0.0,
+    val discountType: String = "fixed", // fixed | percent
     val taxPercent: Double = 18.0,
     val cessPercent: Double = 0.0,
-    val productId: String = ""
+    val productId: String = "",
+    val category: String = "",
+    val batchNo: String = "",
+    val expiryDate: String = "",
+    val serialNo: String = "",
+    val isRawMaterial: Boolean = false
 )
 
 @Serializable
@@ -248,8 +289,12 @@ data class PurchaseRecord(
     val id: String = "",
     val profileId: String = "default",
     val date: String = "",
+    val isPartyPurchase: Boolean = true,
+    val partyId: String = "",
     val supplierName: String = "",
     val supplierGstin: String = "",
+    val supplierPhone: String = "",
+    val supplierState: String = "",
     val supplierAddress: String = "",
     val invoiceNumber: String = "",
     val voucherNumber: String = "",
@@ -260,6 +305,7 @@ data class PurchaseRecord(
     val taxableAmount: Double = 0.0,
     val totalTax: Double = 0.0,
     val cessAmount: Double = 0.0,
+    val tcsAmount: Double = 0.0,
     val totalAmount: Double = 0.0,
     val paymentStatus: String = "Unpaid", // Unpaid, Partial, Paid
     val paidAmount: Double = 0.0,
@@ -268,6 +314,7 @@ data class PurchaseRecord(
     val tdsRate: Double = 0.0,
     val tdsAmount: Double = 0.0,
     val note: String = "",
+    val stockApplied: Map<String, Double> = emptyMap(),
     val createdAt: Long = System.currentTimeMillis()
 )
 

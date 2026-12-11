@@ -1,7 +1,9 @@
 package com.example.gstbilling.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -10,7 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,12 +26,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.gstbilling.ui.screens.*
+import com.example.gstbilling.utils.LogoUtils
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 // Type-safe Navigation Compose routes
 @Serializable object RouteDashboard
 @Serializable object RouteNewInvoice
+@Serializable object RouteExportInvoice
 @Serializable object RouteClients
 @Serializable object RouteProducts
 @Serializable object RoutePurchases
@@ -50,6 +57,7 @@ private data class NavDestination(
 private val ALL_DESTINATIONS = listOf(
     NavDestination(RouteDashboard, RouteDashboard::class.qualifiedName!!, "Dashboard", Icons.Default.Home, "Billing"),
     NavDestination(RouteNewInvoice, RouteNewInvoice::class.qualifiedName!!, "New Invoice", Icons.Default.AddCircleOutline, "Billing"),
+    NavDestination(RouteExportInvoice, RouteExportInvoice::class.qualifiedName!!, "Export Invoice", Icons.Default.FlightTakeoff, "Billing"),
     NavDestination(RouteClients, RouteClients::class.qualifiedName!!, "Clients", Icons.Default.People, "Billing"),
     NavDestination(RouteProducts, RouteProducts::class.qualifiedName!!, "Products", Icons.Default.Inventory2, "Billing"),
     NavDestination(RoutePurchases, RoutePurchases::class.qualifiedName!!, "Purchases", Icons.Default.ShoppingCart, "Money & Books"),
@@ -57,18 +65,18 @@ private val ALL_DESTINATIONS = listOf(
     NavDestination(RouteReceipts, RouteReceipts::class.qualifiedName!!, "Receipts", Icons.Default.Receipt, "Money & Books"),
     NavDestination(RouteCashBook, RouteCashBook::class.qualifiedName!!, "Cash & Bank", Icons.Default.AccountBalance, "Money & Books"),
     NavDestination(RouteRecurring, RouteRecurring::class.qualifiedName!!, "Recurring", Icons.Default.Autorenew, "Money & Books"),
-    NavDestination(RouteGstReturns, RouteGstReturns::class.qualifiedName!!, "GST Returns", Icons.Default.MenuBook, "Tax & Reports"),
+    NavDestination(RouteGstReturns, RouteGstReturns::class.qualifiedName!!, "GST", Icons.Default.MenuBook, "Tax & Reports"),
     NavDestination(RouteReports, RouteReports::class.qualifiedName!!, "Reports", Icons.Default.BarChart, "Tax & Reports"),
     NavDestination(RouteIncomeTax, RouteIncomeTax::class.qualifiedName!!, "Income Tax", Icons.Default.Calculate, "Tax & Reports"),
     NavDestination(RouteSettings, RouteSettings::class.qualifiedName!!, "Settings", Icons.Default.Settings, "System")
 )
 
 private val BOTTOM_DESTINATIONS = listOf(
-    ALL_DESTINATIONS[0], // Dashboard
-    ALL_DESTINATIONS[2], // Clients
-    ALL_DESTINATIONS[3], // Products
-    ALL_DESTINATIONS[9], // GST Returns
-    ALL_DESTINATIONS[10] // Reports
+    ALL_DESTINATIONS[0],  // Dashboard
+    ALL_DESTINATIONS[2],  // Export Invoice
+    ALL_DESTINATIONS[5],  // Purchases
+    ALL_DESTINATIONS[10], // GST
+    ALL_DESTINATIONS[11]  // Reports
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,21 +127,38 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 12.dp)
                 ) {
-                    // Brand Header
-                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                        Text(
-                            text = activeProfile.businessName.ifBlank { "GST Billing" },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = activeProfile.gstin.ifBlank { "Offline GST Billing & Books" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    // Brand Header (with optional Business Logo)
+                    val drawerLogo = remember(activeProfile.logoBase64) { LogoUtils.decodeBase64ToBitmap(activeProfile.logoBase64) }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (drawerLogo != null) {
+                            Image(
+                                bitmap = drawerLogo.asImageBitmap(),
+                                contentDescription = "Business Logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeProfile.businessName.ifBlank { "GST Billing" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeProfile.gstin.ifBlank { "Offline GST Billing & Books" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
 
@@ -281,6 +306,21 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                         InvoiceEditorScreen(
                             viewModel = viewModel,
                             onDone = { navController.popBackStack() }
+                        )
+                    }
+                    composable<RouteExportInvoice> {
+                        ExportInvoiceScreen(
+                            viewModel = viewModel,
+                            onCreateExportInvoice = {
+                                viewModel.startNewExportInvoice {
+                                    navController.navigate(RouteNewInvoice) { launchSingleTop = true }
+                                }
+                            },
+                            onEditBill = { bill ->
+                                viewModel.editExistingBill(bill) {
+                                    navController.navigate(RouteNewInvoice) { launchSingleTop = true }
+                                }
+                            }
                         )
                     }
                     composable<RouteClients> {

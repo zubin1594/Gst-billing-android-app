@@ -2,9 +2,13 @@ package com.example.gstbilling.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -12,6 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +35,7 @@ import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
 import com.example.gstbilling.utils.InvoicePdfGenerator
+import com.example.gstbilling.utils.LogoUtils
 import kotlinx.coroutines.launch
 
 @Composable
@@ -40,10 +48,26 @@ fun SettingsScreen(viewModel: BillingViewModel) {
     val numSettings by viewModel.numberSettings.collectAsStateWithLifecycle()
     val stockSettings by viewModel.stockAlertSettings.collectAsStateWithLifecycle()
 
-    var draftProfile by remember(profile.id, profile.businessName, profile.gstin) { mutableStateOf(profile) }
+    var draftProfile by remember(profile.id, profile.businessName, profile.gstin, profile.logoBase64) { mutableStateOf(profile) }
     var draftNum by remember(numSettings) { mutableStateOf(numSettings) }
     var draftStock by remember(stockSettings) { mutableStateOf(stockSettings) }
     var showNewBusinessDialog by remember { mutableStateOf(false) }
+
+    val logoBitmap = remember(draftProfile.logoBase64) {
+        LogoUtils.decodeBase64ToBitmap(draftProfile.logoBase64)
+    }
+
+    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) {
+            val encoded = LogoUtils.encodeUriToBase64(context, uri)
+            if (encoded != null) {
+                draftProfile = draftProfile.copy(logoBase64 = encoded)
+                viewModel.saveProfile(draftProfile)
+            } else {
+                viewModel.notify("Could not load selected logo image")
+            }
+        }
+    }
 
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -105,7 +129,80 @@ fun SettingsScreen(viewModel: BillingViewModel) {
 
         // Active Business Details Form
         item {
-            SectionCard(title = "Business Details & Bank Info") {
+            SectionCard(title = "Business Logo, Details & Bank Info") {
+                // Business Logo Picker (Zero-permission Android Photo Picker)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (logoBitmap != null) {
+                            Image(
+                                bitmap = logoBitmap.asImageBitmap(),
+                                contentDescription = "Business Logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Storefront,
+                                        contentDescription = "Default logo placeholder",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Business Logo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Shown on invoices, receipts, and exported PDF reports.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        logoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("pick_business_logo_button")
+                                ) {
+                                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (logoBitmap == null) "Add Logo" else "Change")
+                                }
+                                if (logoBitmap != null) {
+                                    TextButton(
+                                        onClick = {
+                                            draftProfile = draftProfile.copy(logoBase64 = "")
+                                            viewModel.saveProfile(draftProfile)
+                                        }
+                                    ) {
+                                        Text("Remove", color = StatusOverdue)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = draftProfile.businessName,
                     onValueChange = { draftProfile = draftProfile.copy(businessName = it) },
@@ -204,6 +301,42 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(10.dp))
+                Text("Export Credentials (For Export Invoices)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftProfile.lutArn,
+                        onValueChange = { draftProfile = draftProfile.copy(lutArn = it.uppercase()) },
+                        label = { Text("LUT ARN") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draftProfile.iecCode,
+                        onValueChange = { draftProfile = draftProfile.copy(iecCode = it.uppercase()) },
+                        label = { Text("IEC Code") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftProfile.adCode,
+                        onValueChange = { draftProfile = draftProfile.copy(adCode = it.uppercase()) },
+                        label = { Text("AD Bank Code") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draftProfile.swiftCode,
+                        onValueChange = { draftProfile = draftProfile.copy(swiftCode = it.uppercase()) },
+                        label = { Text("SWIFT / BIC Code") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { viewModel.saveProfile(draftProfile) },

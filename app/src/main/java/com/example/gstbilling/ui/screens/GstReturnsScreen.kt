@@ -4,9 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,12 +22,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gstbilling.domain.GstEngine
+import com.example.gstbilling.domain.ReportEngine
+import com.example.gstbilling.domain.ReportInput
 import com.example.gstbilling.ui.BillingViewModel
 import com.example.gstbilling.ui.components.*
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
 import com.example.gstbilling.utils.InvoicePdfGenerator
-import java.time.LocalDate
+import com.example.gstbilling.utils.ReportExportPayload
+import com.example.gstbilling.utils.ReportExporter
 
 @Composable
 fun GstReturnsScreen(viewModel: BillingViewModel) {
@@ -33,24 +38,67 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
     val bills by viewModel.bills.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val receipts by viewModel.receipts.collectAsStateWithLifecycle()
+    val cashEntries by viewModel.cashBookEntries.collectAsStateWithLifecycle()
+    val clients by viewModel.clients.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val stockCfg by viewModel.stockAlertSettings.collectAsStateWithLifecycle()
     val profile by viewModel.activeProfile.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    val fyOptions = remember { GstEngine.getFyOptions(3) }
-    var selectedFy by remember { mutableStateOf(fyOptions.first().value) }
-    val activeFy = fyOptions.firstOrNull { it.value == selectedFy } ?: fyOptions.first()
 
-    val periodBills = remember(bills, activeFy) {
-        bills.filter { it.invoiceDate >= activeFy.from && it.invoiceDate <= activeFy.to }
+    // Period Mode: Monthly | Quarterly | Financial Year | Custom
+    var periodMode by remember { mutableStateOf("monthly") }
+    val monthOptions = remember { GstEngine.getMonthOptions(24) }
+    val quarterOptions = remember { GstEngine.getQuarterOptions() }
+    val fyOptions = remember { GstEngine.getFyOptions(4) }
+
+    var selectedMonthVal by remember { mutableStateOf(monthOptions.first().value) }
+    var selectedQuarterVal by remember { mutableStateOf(quarterOptions.first().value) }
+    var selectedFyVal by remember { mutableStateOf(fyOptions.first().value) }
+    var customFrom by remember { mutableStateOf(monthOptions.first().from) }
+    var customTo by remember { mutableStateOf(GstEngine.localToday()) }
+
+    val activeMonth = monthOptions.firstOrNull { it.value == selectedMonthVal } ?: monthOptions.first()
+    val activeQuarter = quarterOptions.firstOrNull { it.value == selectedQuarterVal } ?: quarterOptions.first()
+    val activeFy = fyOptions.firstOrNull { it.value == selectedFyVal } ?: fyOptions.first()
+
+    val (fromDate, toDate, periodLabel, fpCode) = when (periodMode) {
+        "monthly" -> Quad(activeMonth.from, activeMonth.to, activeMonth.label, activeMonth.fp)
+        "quarterly" -> Quad(activeQuarter.from, activeQuarter.to, activeQuarter.label, activeMonth.fp)
+        "custom" -> Quad(customFrom, customTo, "$customFrom to $customTo", activeMonth.fp)
+        else -> Quad(activeFy.from, activeFy.to, activeFy.label, activeMonth.fp)
     }
-    val periodPurchases = remember(purchases, activeFy) {
-        purchases.filter { it.date >= activeFy.from && it.date <= activeFy.to }
+
+    val periodBills = remember(bills, fromDate, toDate) {
+        bills.filter { it.invoiceDate >= fromDate && it.invoiceDate <= toDate }
     }
-    val periodExpenses = remember(expenses, activeFy) {
-        expenses.filter { it.date >= activeFy.from && it.date <= activeFy.to }
+    val periodPurchases = remember(purchases, fromDate, toDate) {
+        purchases.filter { it.date >= fromDate && it.date <= toDate }
+    }
+    val periodExpenses = remember(expenses, fromDate, toDate) {
+        expenses.filter { it.date >= fromDate && it.date <= toDate }
     }
 
     val gstr1 = remember(periodBills) { GstEngine.buildGstr1Summary(periodBills) }
+    val gstr1Payload = remember(bills, purchases, expenses, profile, fromDate, toDate, periodLabel) {
+        ReportEngine.buildGstr1Report(
+            ReportInput(
+                profile = profile,
+                bills = bills,
+                purchases = purchases,
+                expenses = expenses,
+                receipts = receipts,
+                cashEntries = cashEntries,
+                clients = clients,
+                products = products,
+                stockAlertThreshold = stockCfg.threshold,
+                fromDate = fromDate,
+                toDate = toDate,
+                periodLabel = periodLabel
+            )
+        )
+    }
 
     // GSTR-3B ITC from purchases + expenses
     val itcBucket = remember(periodPurchases, periodExpenses) {
@@ -111,13 +159,75 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
             contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Period Selector (Monthly / Quarterly / Financial Year / Custom)
             item {
-                DropdownSelector(
-                    label = "Financial Year",
-                    selectedLabel = activeFy.label,
-                    options = fyOptions.map { it.value to it.label },
-                    onSelect = { selectedFy = it }
-                )
+                SectionCard(title = "Return Period ($periodLabel)") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = periodMode == "monthly",
+                            onClick = { periodMode = "monthly" },
+                            label = { Text("Monthly") },
+                            modifier = Modifier.testTag("gst_period_monthly")
+                        )
+                        FilterChip(
+                            selected = periodMode == "quarterly",
+                            onClick = { periodMode = "quarterly" },
+                            label = { Text("Quarterly") }
+                        )
+                        FilterChip(
+                            selected = periodMode == "fy",
+                            onClick = { periodMode = "fy" },
+                            label = { Text("Financial Year") }
+                        )
+                        FilterChip(
+                            selected = periodMode == "custom",
+                            onClick = { periodMode = "custom" },
+                            label = { Text("Custom Dates") }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    when (periodMode) {
+                        "monthly" -> DropdownSelector(
+                            label = "Select Month",
+                            selectedLabel = activeMonth.label,
+                            options = monthOptions.map { it.value to it.label },
+                            onSelect = { selectedMonthVal = it }
+                        )
+                        "quarterly" -> DropdownSelector(
+                            label = "Select Quarter",
+                            selectedLabel = activeQuarter.label,
+                            options = quarterOptions.map { it.value to it.label },
+                            onSelect = { selectedQuarterVal = it }
+                        )
+                        "fy" -> DropdownSelector(
+                            label = "Select Financial Year",
+                            selectedLabel = activeFy.label,
+                            options = fyOptions.map { it.value to it.label },
+                            onSelect = { selectedFyVal = it }
+                        )
+                        "custom" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customFrom,
+                                onValueChange = { customFrom = it },
+                                label = { Text("From (YYYY-MM-DD)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = customTo,
+                                onValueChange = { customTo = it },
+                                label = { Text("To (YYYY-MM-DD)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
             }
 
             when (selectedTab) {
@@ -125,32 +235,62 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             StatKpiCard("Taxable Outward", GstEngine.formatCurrency(gstr1.totalTaxable), modifier = Modifier.weight(1f))
-                            StatKpiCard("Total Output GST", GstEngine.formatCurrency(gstr1.totalIgst + gstr1.totalCgst + gstr1.totalSgst + gstr1.totalCess), accentColor = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                            StatKpiCard(
+                                "Total Output GST",
+                                GstEngine.formatCurrency(gstr1.totalIgst + gstr1.totalCgst + gstr1.totalSgst + gstr1.totalCess),
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                     item {
                         SectionCard(
-                            title = "GSTR-1 Table Breakdown",
-                            trailing = {
+                            title = "Export GSTR-1 ($periodLabel)",
+                            subtitle = "Export monthly or period GSTR-1 in Excel (.xls multi-sheet), PDF, or GSTN Portal JSON."
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        runCatching { ReportExporter.exportAndSharePdf(context, profile, gstr1Payload) }
+                                            .onFailure { viewModel.notify("PDF export error: ${it.message}") }
+                                    },
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("export_gstr1_pdf_button")
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("PDF")
+                                }
                                 FilledTonalButton(
                                     onClick = {
-                                        val now = LocalDate.now()
-                                        val fp = "${now.monthValue.toString().padStart(2, '0')}${now.year}"
-                                        val jsonStr = GstEngine.buildGstr1Json(profile, fp, gstr1)
-                                        InvoicePdfGenerator.writeAndShareTextFile(context, "GSTR1_${activeFy.value}.json", jsonStr)
+                                        runCatching { ReportExporter.exportAndShareXls(context, profile, gstr1Payload) }
+                                            .onFailure { viewModel.notify("XLS export error: ${it.message}") }
                                     },
-                                    modifier = Modifier.testTag("export_gstr1_json_button")
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("export_gstr1_xls_button")
                                 ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Export JSON")
+                                    Text("XLS")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val jsonStr = GstEngine.buildGstr1Json(profile, fpCode, gstr1)
+                                        InvoicePdfGenerator.writeAndShareTextFile(context, "GSTR1_${periodLabel.replace(" ", "_")}.json", jsonStr)
+                                    },
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("export_gstr1_json_button")
+                                ) {
+                                    Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("JSON")
                                 }
                             }
-                        ) {
+                        }
+                    }
+                    item {
+                        SectionCard(title = "GSTR-1 Table Breakdown") {
                             ReturnRow("B2B Invoices (Registered)", "${gstr1.b2bBills.size} bills", GstEngine.formatCurrency(gstr1.b2bBills.sumOf { it.totals.total }))
                             ReturnRow("B2CL (> ₹1L Inter-state)", "${gstr1.b2clBills.size} bills", GstEngine.formatCurrency(gstr1.b2clBills.sumOf { it.totals.total }))
                             ReturnRow("B2CS (Small / Unregistered)", "${gstr1.b2csBills.size} bills", GstEngine.formatCurrency(gstr1.b2csBills.sumOf { it.totals.total }))
-                            ReturnRow("Exports / LUT", "${gstr1.exportBills.size} bills", GstEngine.formatCurrency(gstr1.exportBills.sumOf { it.totals.total }))
+                            ReturnRow("Exports / LUT (Table 6A)", "${gstr1.exportBills.size} bills", GstEngine.formatCurrency(gstr1.exportBills.sumOf { it.totals.total }))
                             ReturnRow("Credit Notes (CDNR/CDNUR)", "${gstr1.creditNotes.size} notes", GstEngine.formatCurrency(gstr1.creditNotes.sumOf { it.totals.total }))
                             HorizontalDivider(Modifier.padding(vertical = 6.dp))
                             ReturnRow("IGST", "", GstEngine.formatCurrency(gstr1.totalIgst))
@@ -185,6 +325,53 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
                 }
 
                 1 -> {
+                    item {
+                        val g3bPayload = remember(liabilityBucket, itcBucket, setOff, periodLabel) {
+                            val totalCash = setOff.payable.igst + setOff.payable.cgst + setOff.payable.sgst
+                            ReportExportPayload(
+                                title = "GSTR-3B Summary",
+                                periodLabel = periodLabel,
+                                fileBaseName = "GSTR3B_${periodLabel.replace(" ", "_")}",
+                                summaryMetrics = listOf(
+                                    "Output Liability" to GstEngine.formatCurrency(liabilityBucket.igst + liabilityBucket.cgst + liabilityBucket.sgst),
+                                    "Eligible ITC" to GstEngine.formatCurrency(itcBucket.igst + itcBucket.cgst + itcBucket.sgst),
+                                    "Net Cash Payable" to GstEngine.formatCurrency(totalCash)
+                                ),
+                                columns = listOf("Tax Head", "Outward Liability", "Eligible ITC", "ITC Utilized", "Cash Payable", "Carry Forward"),
+                                rows = listOf(
+                                    listOf("IGST", "%.2f".format(liabilityBucket.igst), "%.2f".format(itcBucket.igst), "%.2f".format(setOff.used.igst), "%.2f".format(setOff.payable.igst), "%.2f".format(setOff.carry.igst)),
+                                    listOf("CGST", "%.2f".format(liabilityBucket.cgst), "%.2f".format(itcBucket.cgst), "%.2f".format(setOff.used.cgst), "%.2f".format(setOff.payable.cgst), "%.2f".format(setOff.carry.cgst)),
+                                    listOf("SGST / UTGST", "%.2f".format(liabilityBucket.sgst), "%.2f".format(itcBucket.sgst), "%.2f".format(setOff.used.sgst), "%.2f".format(setOff.payable.sgst), "%.2f".format(setOff.carry.sgst))
+                                ),
+                                footerRow = listOf(
+                                    "TOTAL",
+                                    "%.2f".format(liabilityBucket.igst + liabilityBucket.cgst + liabilityBucket.sgst),
+                                    "%.2f".format(itcBucket.igst + itcBucket.cgst + itcBucket.sgst),
+                                    "%.2f".format(setOff.used.igst + setOff.used.cgst + setOff.used.sgst),
+                                    "%.2f".format(totalCash),
+                                    "%.2f".format(setOff.carry.igst + setOff.carry.cgst + setOff.carry.sgst)
+                                )
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { ReportExporter.exportAndSharePdf(context, profile, g3bPayload) },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export GSTR-3B PDF")
+                            }
+                            FilledTonalButton(
+                                onClick = { ReportExporter.exportAndShareXls(context, profile, g3bPayload) },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export XLS")
+                            }
+                        }
+                    }
                     item {
                         SectionCard(title = "Table 3.1: Outward Tax Liability") {
                             ReturnRow("IGST Liability", "", GstEngine.formatCurrency(liabilityBucket.igst))
@@ -241,6 +428,25 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
                     }
                     if (twoBRows.isNotEmpty()) {
                         item {
+                            val twoBPayload = ReportExportPayload(
+                                title = "GSTR-2B Reconciliation",
+                                periodLabel = periodLabel,
+                                fileBaseName = "GSTR2B_Recon_${periodLabel.replace(" ", "_")}",
+                                columns = listOf("Status", "Supplier", "GSTIN", "Invoice No", "Date", "2B Value", "Books Value", "2B Tax", "Books Tax"),
+                                rows = twoBRows.map { r ->
+                                    listOf(r.status, r.supplierName, r.ctin, r.invoiceNumber, r.date, "%.2f".format(r.twoBVal), "%.2f".format(r.bookVal), "%.2f".format(r.twoBTax), "%.2f".format(r.bookTax))
+                                }
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(onClick = { ReportExporter.exportAndSharePdf(context, profile, twoBPayload) }, modifier = Modifier.weight(1f)) {
+                                    Text("Export PDF")
+                                }
+                                FilledTonalButton(onClick = { ReportExporter.exportAndShareXls(context, profile, twoBPayload) }, modifier = Modifier.weight(1f)) {
+                                    Text("Export XLS")
+                                }
+                            }
+                        }
+                        item {
                             val matchedCount = twoBRows.count { it.status == "matched" }
                             val mismatchCount = twoBRows.count { it.status == "amount_mismatch" }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -274,6 +480,8 @@ fun GstReturnsScreen(viewModel: BillingViewModel) {
         }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun ReturnRow(label: String, meta: String, value: String) {
