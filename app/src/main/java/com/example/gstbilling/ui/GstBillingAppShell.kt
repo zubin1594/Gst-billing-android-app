@@ -46,6 +46,7 @@ import kotlinx.serialization.Serializable
 @Serializable object RouteExportInvoice
 @Serializable object RouteClients
 @Serializable object RouteProducts
+@Serializable object RouteRawMaterials
 @Serializable object RoutePurchases
 @Serializable object RouteExpenses
 @Serializable object RouteReceipts
@@ -72,6 +73,7 @@ private val ALL_DESTINATIONS = listOf(
     NavDestination(RouteExportInvoice, RouteExportInvoice::class.qualifiedName!!, "Export Invoice", Icons.Default.FlightTakeoff, "CRM Billing"),
     NavDestination(RouteClients, RouteClients::class.qualifiedName!!, "Clients", Icons.Default.People, "CRM Billing"),
     NavDestination(RouteProducts, RouteProducts::class.qualifiedName!!, "Products", Icons.Default.Inventory2, "CRM Billing"),
+    NavDestination(RouteRawMaterials, RouteRawMaterials::class.qualifiedName!!, "Raw Materials", Icons.Default.Build, "CRM Billing"),
     NavDestination(RoutePurchases, RoutePurchases::class.qualifiedName!!, "Purchases", Icons.Default.ShoppingCart, "Money & Books"),
     NavDestination(RouteExpenses, RouteExpenses::class.qualifiedName!!, "Expenses", Icons.Default.AccountBalanceWallet, "Money & Books"),
     NavDestination(RouteReceipts, RouteReceipts::class.qualifiedName!!, "Receipts", Icons.Default.Receipt, "Money & Books"),
@@ -89,7 +91,7 @@ private fun isDestinationAllowed(route: Any, perms: UserPermissions, isAdmin: Bo
     RouteNewInvoice -> perms.canCreateBills
     RouteNonGstSales -> perms.canCreateBills || perms.canEditBills
     RouteExportInvoice -> perms.canViewExportInvoices
-    RouteClients, RouteProducts -> perms.canManageClientsProducts
+    RouteClients, RouteProducts, RouteRawMaterials -> perms.canManageClientsProducts
     RoutePurchases, RouteExpenses -> perms.canManagePurchasesExpenses
     RouteReceipts, RouteRecurring -> perms.canCreateBills || perms.canEditBills
     RouteCashBook -> perms.canViewCashAndBank
@@ -498,6 +500,7 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                             )
                         }
                         composable<RouteProducts> { ProductsScreen(viewModel) }
+                        composable<RouteRawMaterials> { RawMaterialsScreen(viewModel) }
                         composable<RoutePurchases> { PurchasesScreen(viewModel) }
                         composable<RouteExpenses> { ExpensesScreen(viewModel) }
                         composable<RouteReceipts> { ReceiptsScreen(viewModel) }

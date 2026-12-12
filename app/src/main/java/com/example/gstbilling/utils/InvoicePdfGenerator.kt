@@ -33,35 +33,15 @@ object InvoicePdfGenerator {
         theme: BillThemeColor
     ) {
         val primaryInt = Color.parseColor(theme.primaryHex)
-        val waveInt = Color.parseColor(theme.waveAccentHex)
-
-        // Full-bleed dark/accent header background
+        // Clean solid themed header background with 100% sharp contrast (removed top right diagonal lines)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primaryInt }
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), bannerHeight, bgPaint)
-
-        // Subtle curved wave arcs on top-right quadrant (matching executive invoice layout)
-        canvas.save()
-        canvas.clipRect(0f, 0f, PAGE_WIDTH.toFloat(), bannerHeight)
-        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = waveInt
-            alpha = 115
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f
+        // Crisp bottom border line
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(theme.tintHex)
+            strokeWidth = 1.2f
         }
-        for (i in 0 until 8) {
-            val offset = i * 24f
-            val path = Path().apply {
-                moveTo(270f + offset * 0.55f, bannerHeight + 18f)
-                quadTo(
-                    395f + offset * 0.4f,
-                    bannerHeight * 0.42f + offset * 0.15f,
-                    PAGE_WIDTH.toFloat() + 26f,
-                    -24f + offset * 0.95f
-                )
-            }
-            canvas.drawPath(path, wavePaint)
-        }
-        canvas.restore()
+        canvas.drawLine(0f, bannerHeight, PAGE_WIDTH.toFloat(), bannerHeight, highlightPaint)
     }
 
     private fun wrapText(text: String, paint: Paint, maxWidth: Float, maxLines: Int = 3): List<String> {
@@ -163,23 +143,24 @@ object InvoicePdfGenerator {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val whiteSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E2E8F0")
-            textSize = 8.4f
+            color = Color.WHITE
+            textSize = 8.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
         val whiteRightBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 9.5f
+            textSize = 9.8f
             textAlign = Paint.Align.RIGHT
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val whiteRightMeta = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
-            textSize = 8.6f
+            color = Color.WHITE
+            textSize = 8.8f
             textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val sectionHeadingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = darkText
+            color = primaryColor
             textSize = 10.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
@@ -539,13 +520,13 @@ object InvoicePdfGenerator {
             }
         }
 
-        // ---- 5. Bottom Section: Payment Info + Dynamic UPI QR (Left) & Owner Signature (Right) ----
-        val bottomSectionY = maxOf(y + 18f, 615f).coerceAtMost(662f)
+        // ---- 5. Bottom Section: Payment Info + Dynamic UPI QR (Left/Center) & Owner Signature (Right) ----
+        // Ensure bottomSectionY is ALWAYS safely below the totals and Amount Due box
+        val bottomSectionY = maxOf(y + 24f, 620f).coerceAtMost(PAGE_HEIGHT - 170f)
         var payY = bottomSectionY
 
-        val qrSize = 74f
         val showQr = upiQrBitmap != null
-        val payInfoMaxW = if (showQr) 195f else 285f
+        val leftColMaxW = if (showQr) 180f else 280f
 
         val swift = bill.orderDetails.swiftCode.ifBlank { profile.swiftCode }
         val hasBank = bill.options.showBankDetails && (
@@ -555,60 +536,67 @@ object InvoicePdfGenerator {
 
         if (hasBank) {
             canvas.drawText("Payment Info", MARGIN, payY, sectionHeadingPaint)
-            payY += 14f
+            payY += 13f
             if (profile.bankName.isNotBlank()) {
-                canvas.drawText("Bank: ${profile.bankName.take(28)}", MARGIN, payY, regularPaint)
-                payY += 12f
+                canvas.drawText("Bank: ${profile.bankName.take(24)}", MARGIN, payY, regularPaint)
+                payY += 11.5f
             }
             if (profile.accountNumber.isNotBlank()) {
                 canvas.drawText("A/c No: ${profile.accountNumber}", MARGIN, payY, regularPaint)
-                payY += 12f
+                payY += 11.5f
             }
             if (profile.ifsc.isNotBlank() || swift.isNotBlank()) {
                 val codes = listOfNotNull(
                     profile.ifsc.takeIf { it.isNotBlank() }?.let { "IFSC: $it" },
                     swift.takeIf { it.isNotBlank() }?.let { "SWIFT: $it" }
-                ).joinToString("  |  ")
-                canvas.drawText(codes.take(36), MARGIN, payY, mutedPaint)
-                payY += 12f
+                ).joinToString(" | ")
+                canvas.drawText(codes.take(28), MARGIN, payY, mutedPaint)
+                payY += 11.5f
             }
             if (!isExportInvoice && profile.upiId.isNotBlank()) {
-                canvas.drawText("UPI: ${profile.upiId.take(32)}", MARGIN, payY, boldPaint)
-                payY += 12f
+                canvas.drawText("UPI: ${profile.upiId.take(26)}", MARGIN, payY, boldPaint)
+                payY += 11.5f
             }
         }
 
-        // Draw Auto-Synced UPI QR Code right beside Payment Info
+        // Draw Auto-Synced UPI QR Code in its dedicated card with generous padding & border
         if (showQr && upiQrBitmap != null) {
-            val qrLeft = MARGIN + payInfoMaxW + 12f
-            val qrTop = bottomSectionY - 6f
-            val qrCard = RectF(qrLeft - 5f, qrTop - 4f, qrLeft + qrSize + 5f, qrTop + qrSize + 24f)
-            canvas.drawRoundRect(qrCard, 6f, 6f, tintFill)
+            val qrLeft = MARGIN + leftColMaxW + 18f
+            val qrTop = bottomSectionY + 2f
+            val qrBoxSize = 64f
+            val qrCardW = qrBoxSize + 18f
+            val qrCardH = qrBoxSize + 26f
+            val qrCard = RectF(qrLeft, qrTop, qrLeft + qrCardW, qrTop + qrCardH)
+
+            // Clean white card background with themed border
+            canvas.drawRoundRect(qrCard, 8f, 8f, whiteFill)
             val qrBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = borderColor
                 style = Paint.Style.STROKE
-                strokeWidth = 0.8f
+                strokeWidth = 0.9f
             }
-            canvas.drawRoundRect(qrCard, 6f, 6f, qrBorder)
+            canvas.drawRoundRect(qrCard, 8f, 8f, qrBorder)
+            // QR bitmap centered with 9pt inner padding
             canvas.drawBitmap(
                 upiQrBitmap,
                 null,
-                RectF(qrLeft, qrTop, qrLeft + qrSize, qrTop + qrSize),
+                RectF(qrLeft + 9f, qrTop + 6f, qrLeft + 9f + qrBoxSize, qrTop + 6f + qrBoxSize),
                 Paint(Paint.FILTER_BITMAP_FLAG)
             )
-            val qrCap = Paint(boldPaint).apply { textSize = 7.2f; textAlign = Paint.Align.CENTER; color = primaryColor }
-            val qrAmtCap = Paint(mutedPaint).apply { textSize = 7.0f; textAlign = Paint.Align.CENTER }
-            canvas.drawText("SCAN & PAY UPI", qrLeft + qrSize / 2f, qrTop + qrSize + 10f, qrCap)
-            canvas.drawText(fmt(qrAmount), qrLeft + qrSize / 2f, qrTop + qrSize + 19f, qrAmtCap)
+            val qrCap = Paint(boldPaint).apply { textSize = 7.0f; textAlign = Paint.Align.CENTER; color = primaryColor }
+            val qrAmtCap = Paint(boldPaint).apply { textSize = 7.4f; textAlign = Paint.Align.CENTER; color = darkText }
+            canvas.drawText("SCAN & PAY UPI", qrLeft + qrCardW / 2f, qrTop + qrBoxSize + 13f, qrCap)
+            canvas.drawText(fmt(qrAmount), qrLeft + qrCardW / 2f, qrTop + qrBoxSize + 22f, qrAmtCap)
         }
 
-        // Notes / Terms below Payment Info
+        // Notes / Terms strictly quarantined in left column so it NEVER overlaps the QR card
         val notesText = bill.notes.ifBlank { bill.terms }
         if (notesText.isNotBlank()) {
-            val noteStartY = maxOf(payY + 10f, bottomSectionY + 72f).coerceAtMost(758f)
+            val noteStartY = if (hasBank) payY + 8f else bottomSectionY
+            val noteMaxW = if (showQr) leftColMaxW else (PAGE_WIDTH - MARGIN - 170f)
             canvas.drawText("Notes", MARGIN, noteStartY, sectionHeadingPaint)
-            var ny = noteStartY + 12f
-            wrapText(notesText, mutedPaint, 290f, maxLines = 3).forEach { ln ->
+            var ny = noteStartY + 11.5f
+            wrapText(notesText, mutedPaint, noteMaxW, maxLines = 3).forEach { ln ->
                 if (ny < PAGE_HEIGHT - 46f) {
                     canvas.drawText(ln, MARGIN, ny, mutedPaint)
                     ny += 10.5f

@@ -115,6 +115,9 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         list.filter { it.profileId == prof.id || it.profileId.isBlank() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val rawMaterials: StateFlow<List<RawMaterialItem>> = repo.rawMaterialsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val numberSettings: StateFlow<InvoiceNumberSettings> = repo.numberSettingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InvoiceNumberSettings())
 
@@ -707,6 +710,39 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         viewModelScope.launch {
             repo.deleteProduct(id)
             notify("Deleted product")
+        }
+    }
+
+    // ---- Raw Materials (BOM) ----
+    fun saveRawMaterial(item: RawMaterialItem) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "manage raw materials")) return
+        viewModelScope.launch {
+            repo.saveRawMaterial(item)
+            notify("Saved raw material ${item.rawMaterialName}")
+        }
+    }
+
+    fun deleteRawMaterial(id: String) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "delete raw materials")) return
+        viewModelScope.launch {
+            repo.deleteRawMaterial(id)
+            notify("Deleted raw material")
+        }
+    }
+
+    fun adjustRawMaterialStock(id: String, delta: Double) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "adjust raw material stock")) return
+        viewModelScope.launch {
+            repo.adjustRawMaterialStock(id, delta)
+            notify("Raw material stock updated")
+        }
+    }
+
+    fun recordManufacturing(finalProductId: String, unitsToProduce: Double) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "record manufacturing")) return
+        viewModelScope.launch {
+            repo.recordManufacturing(finalProductId, unitsToProduce)
+            notify("Produced $unitsToProduce unit(s) • Raw materials deducted & finished stock updated")
         }
     }
 

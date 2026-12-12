@@ -22,9 +22,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gstbilling.domain.ClientRecord
 import com.example.gstbilling.domain.GstEngine
 import com.example.gstbilling.ui.BillingViewModel
+import androidx.compose.foundation.horizontalScroll
 import com.example.gstbilling.ui.components.*
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
+import com.example.gstbilling.ui.theme.StatusPartial
 
 @Composable
 fun ClientsScreen(
@@ -34,17 +36,25 @@ fun ClientsScreen(
     val clients by viewModel.clients.collectAsStateWithLifecycle()
     val bills by viewModel.bills.collectAsStateWithLifecycle()
     var search by remember { mutableStateOf("") }
+    var partyFilter by remember { mutableStateOf("all") } // all | customer | supplier | both
     var editingClient by remember { mutableStateOf<ClientRecord?>(null) }
     var showForm by remember { mutableStateOf(false) }
 
-    val filtered = remember(clients, search) {
+    val filtered = remember(clients, search, partyFilter) {
         val q = search.trim().lowercase()
-        if (q.isEmpty()) clients
-        else clients.filter {
-            it.name.lowercase().contains(q) ||
-                it.gstin.lowercase().contains(q) ||
-                it.phone.lowercase().contains(q) ||
-                it.state.lowercase().contains(q)
+        clients.filter { c ->
+            val matchType = when (partyFilter) {
+                "customer" -> c.partyType == "customer" || c.partyType == "both"
+                "supplier" -> c.partyType == "supplier" || c.partyType == "both"
+                "both" -> c.partyType == "both"
+                else -> true
+            }
+            val matchQ = q.isEmpty() ||
+                c.name.lowercase().contains(q) ||
+                c.gstin.lowercase().contains(q) ||
+                c.phone.lowercase().contains(q) ||
+                c.state.lowercase().contains(q)
+            matchType && matchQ
         }
     }
 
@@ -86,25 +96,49 @@ fun ClientsScreen(
         }
 
         item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                SearchBarField(
-                    query = search,
-                    onQueryChange = { search = it },
-                    placeholder = "Search client name, GSTIN, phone...",
-                    modifier = Modifier.weight(1f),
-                    tag = "clients_search"
-                )
-                FilledIconButton(
-                    onClick = { editingClient = ClientRecord(); showForm = true },
-                    modifier = Modifier.size(52.dp).testTag("add_client_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = "Add Client")
+                    SearchBarField(
+                        query = search,
+                        onQueryChange = { search = it },
+                        placeholder = "Search client / party name, GSTIN, phone...",
+                        modifier = Modifier.weight(1f),
+                        tag = "clients_search"
+                    )
+                    FilledIconButton(
+                        onClick = { editingClient = ClientRecord(); showForm = true },
+                        modifier = Modifier.size(52.dp).testTag("add_client_button")
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = "Add Client")
+                    }
                 }
-            }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All (${clients.size})") })
+                    FilterChip(
+                        selected = partyFilter == "customer",
+                        onClick = { partyFilter = "customer" },
+                        label = { Text("Customers (${clients.count { it.partyType == "customer" || it.partyType == "both" }})") }
+                    )
+                    FilterChip(
+                        selected = partyFilter == "supplier",
+                        onClick = { partyFilter = "supplier" },
+                        label = { Text("Suppliers (${clients.count { it.partyType == "supplier" || it.partyType == "both" }})") }
+                    )
+                    FilterChip(
+                        selected = partyFilter == "both",
+                        onClick = { partyFilter = "both" },
+                        label = { Text("Both (${clients.count { it.partyType == "both" }})") }
+                    )
+                }
         }
 
         if (filtered.isEmpty()) {
@@ -134,7 +168,18 @@ fun ClientsScreen(
                             verticalAlignment = Alignment.Top
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(client.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(client.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    val (badgeLabel, badgeColor) = when (client.partyType) {
+                                        "supplier" -> "Supplier" to StatusPaid
+                                        "both" -> "Customer & Supplier" to StatusPartial
+                                        else -> "Customer" to MaterialTheme.colorScheme.primary
+                                    }
+                                    CrmPillBadge(text = badgeLabel, color = badgeColor)
+                                }
                                 val meta = listOf(client.gstin, client.state, client.phone).filter { it.isNotBlank() }.joinToString(" • ")
                                 if (meta.isNotBlank()) {
                                     Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -213,6 +258,7 @@ private fun ClientFormDialog(
     onSave: (ClientRecord) -> Unit
 ) {
     var name by remember { mutableStateOf(initial.name) }
+    var partyType by remember { mutableStateOf(initial.partyType) }
     var gstin by remember { mutableStateOf(initial.gstin) }
     var phone by remember { mutableStateOf(initial.phone) }
     var email by remember { mutableStateOf(initial.email) }
@@ -232,10 +278,28 @@ private fun ClientFormDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text("Party Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = partyType == "customer",
+                        onClick = { partyType = "customer" },
+                        label = { Text("Customer") }
+                    )
+                    FilterChip(
+                        selected = partyType == "supplier",
+                        onClick = { partyType = "supplier" },
+                        label = { Text("Supplier") }
+                    )
+                    FilterChip(
+                        selected = partyType == "both",
+                        onClick = { partyType = "both" },
+                        label = { Text("Both") }
+                    )
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Client / Business Name *") },
+                    label = { Text(if (partyType == "supplier") "Supplier / Vendor Name *" else "Client / Business Name *") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -319,6 +383,7 @@ private fun ClientFormDialog(
                         onSave(
                             initial.copy(
                                 name = name.trim(),
+                                partyType = partyType,
                                 gstin = gstin.trim(),
                                 phone = phone.trim(),
                                 email = email.trim(),

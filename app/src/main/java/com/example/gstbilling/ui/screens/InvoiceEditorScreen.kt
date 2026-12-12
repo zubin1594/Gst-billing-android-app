@@ -2,6 +2,7 @@ package com.example.gstbilling.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +88,8 @@ fun InvoiceEditorScreen(
 
     var showProductPickerForLine by remember { mutableStateOf<Int?>(null) }
     var showClientPicker by remember { mutableStateOf(false) }
+    var expandedItemIndex by remember { mutableStateOf<Int?>(0) }
+    var clientDropdownExpanded by remember { mutableStateOf(false) }
 
     val currentType = InvoiceType.fromKey(bill.invoiceType)
     val isExportInvoice = currentType == InvoiceType.EXPORT_INVOICE
@@ -325,14 +328,76 @@ fun InvoiceEditorScreen(
                     }
                 }
             ) {
-                OutlinedTextField(
-                    value = bill.clientName,
-                    onValueChange = { bill = bill.copy(clientName = it) },
-                    label = { Text(if (isExportInvoice) "Buyer / Consignee Name *" else "Client Name *") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("invoice_client_name")
-                )
+                val matchingClients = remember(bill.clientName, clients) {
+                    if (bill.clientName.isBlank()) clients.take(6)
+                    else clients.filter {
+                        it.name.contains(bill.clientName.trim(), ignoreCase = true) ||
+                            it.phone.contains(bill.clientName.trim(), ignoreCase = true) ||
+                            it.gstin.contains(bill.clientName.trim(), ignoreCase = true)
+                    }.take(8)
+                }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = bill.clientName,
+                        onValueChange = {
+                            bill = bill.copy(clientName = it, clientId = "")
+                            clientDropdownExpanded = true
+                        },
+                        label = { Text(if (isExportInvoice) "Buyer / Consignee Name *" else "Client Name *") },
+                        trailingIcon = {
+                            if (clients.isNotEmpty()) {
+                                IconButton(onClick = { clientDropdownExpanded = !clientDropdownExpanded }) {
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Show saved clients")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("invoice_client_name")
+                    )
+                    DropdownMenu(
+                        expanded = clientDropdownExpanded && matchingClients.isNotEmpty(),
+                        onDismissRequest = { clientDropdownExpanded = false },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(0.9f).heightIn(max = 280.dp)
+                    ) {
+                        matchingClients.forEach { cli ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(cli.name, fontWeight = FontWeight.Bold)
+                                        val meta = listOfNotNull(
+                                            cli.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+                                            cli.state.takeIf { it.isNotBlank() },
+                                            cli.phone.takeIf { it.isNotBlank() }
+                                        ).joinToString(" • ")
+                                        if (meta.isNotBlank()) {
+                                            Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    val dec = GstEngine.decodeGstin(cli.gstin)
+                                    val st = if (dec.stateName.isNotEmpty()) dec.stateName else cli.state
+                                    bill = bill.copy(
+                                        clientId = cli.id,
+                                        clientName = cli.name,
+                                        clientGstin = if (isZeroTaxDoc) "" else cli.gstin,
+                                        clientState = if (isExportInvoice) "" else st,
+                                        clientAddress = cli.address,
+                                        clientPhone = cli.phone,
+                                        clientCountry = cli.country.ifBlank { "India" },
+                                        clientIsSez = cli.isSez,
+                                        orderDetails = if (st.isNotBlank() && !isExportInvoice) {
+                                            bill.orderDetails.copy(placeOfSupply = st)
+                                        } else bill.orderDetails
+                                    )
+                                    clientDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 if (isExportInvoice) {
                     // Export Buyer: NO Client GSTIN, NO Indian States, Manual Country input
@@ -603,43 +668,80 @@ fun InvoiceEditorScreen(
                     onClick = {
                         val nextItem = InvoiceLineItem(
                             id = "line_${UUID.randomUUID().toString().take(6)}",
-                            taxPercent = if (bill.options.showGst) 18.0 else 0.0
+                            taxPercent = if (bill.options.showGst && !isZeroTaxDoc) 18.0 else 0.0
                         )
+                        val newIndex = bill.items.size
                         bill = bill.copy(items = bill.items + nextItem)
+                        // Automatically collapse previous items and expand the newly created product item
+                        expandedItemIndex = newIndex
                     },
                     modifier = Modifier.testTag("add_line_item_button")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add Item")
+                    Text("Add Product")
                 }
             }
         }
 
-        // Line Items List
+        // Line Items List with Accordion (Auto-collapses previous on new product addition)
         itemsIndexed(bill.items, key = { _, it -> it.id.ifBlank { it.hashCode().toString() } }) { index, item ->
             val comp = liveTotals.lines.getOrNull(index)
+            val isExpanded = expandedItemIndex == index
+            val lineTotal = (comp?.taxable ?: 0.0) + (comp?.tax ?: 0.0) + (comp?.cess ?: 0.0)
+
             Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isExpanded) MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Accordion Header Bar: tap to toggle expand/collapse
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedItemIndex = if (isExpanded) null else index }
+                            .padding(vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Item #${index + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Row {
-                            if (products.isNotEmpty()) {
-                                TextButton(onClick = { showProductPickerForLine = index }) {
-                                    Text("From Products")
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Item #${index + 1}: ${item.name.ifBlank { "Select / Add Product" }}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (!isExpanded) {
+                                    Text(
+                                        "${trimDouble(item.quantity)} ${item.unit} @ ₹${trimDouble(item.rate)} → ${GstEngine.formatCurrency(lineTotal, currency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             if (bill.items.size > 1) {
                                 IconButton(onClick = {
                                     bill = bill.copy(items = bill.items.filterIndexed { i, _ -> i != index })
+                                    if (expandedItemIndex == index) expandedItemIndex = null
                                 }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove item", tint = StatusOverdue)
                                 }
@@ -647,118 +749,175 @@ fun InvoiceEditorScreen(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = item.name,
-                        onValueChange = { v -> updateLine(bill, index, item.copy(name = v)) { bill = it } },
-                        label = { Text("Item / Service Name *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (isExpanded) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = item.hsn,
-                            onValueChange = { v -> updateLine(bill, index, item.copy(hsn = v)) { bill = it } },
-                            label = { Text("HSN/SAC") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = if (item.quantity == 0.0) "" else trimDouble(item.quantity),
-                            onValueChange = { v -> updateLine(bill, index, item.copy(quantity = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
-                            label = { Text("Qty") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(0.8f)
-                        )
-                        DropdownSelector(
-                            label = "Unit",
-                            selectedLabel = item.unit,
-                            options = GstEngine.DEFAULT_UNITS.map { it to it },
-                            onSelect = { u -> updateLine(bill, index, item.copy(unit = u)) { bill = it } },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                        // Product Search / Autocomplete Dropdown recommendations
+                        var productDropdownExpanded by remember { mutableStateOf(false) }
+                        val matchingProducts = remember(item.name, products) {
+                            if (item.name.isBlank()) products.take(6)
+                            else products.filter {
+                                it.name.contains(item.name.trim(), ignoreCase = true) ||
+                                    it.hsn.contains(item.name.trim(), ignoreCase = true)
+                            }.take(8)
+                        }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = if (item.rate == 0.0) "" else trimDouble(item.rate),
-                            onValueChange = { v -> updateLine(bill, index, item.copy(rate = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
-                            label = { Text("Rate ($currency)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = if (item.discount == 0.0) "" else trimDouble(item.discount),
-                            onValueChange = { v -> updateLine(bill, index, item.copy(discount = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
-                            label = { Text(if (item.discountType == "percent") "Disc %" else "Disc") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(0.9f)
-                        )
-                        FilterChip(
-                            selected = item.discountType == "percent",
-                            onClick = {
-                                val nextType = if (item.discountType == "percent") "fixed" else "percent"
-                                updateLine(bill, index, item.copy(discountType = nextType)) { bill = it }
-                            },
-                            label = { Text(if (item.discountType == "percent") "%" else "₹") },
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
-
-                    if (!isExportInvoice && effectiveOptions.showGst) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("GST:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            listOf(0.0, 5.0, 12.0, 18.0, 28.0, 40.0).forEach { rate ->
-                                FilterChip(
-                                    selected = item.taxPercent == rate,
-                                    onClick = { updateLine(bill, index, item.copy(taxPercent = rate)) { bill = it } },
-                                    shape = RoundedCornerShape(50),
-                                    label = { Text("${rate.toInt()}%") }
-                                )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = item.name,
+                                onValueChange = { v ->
+                                    updateLine(bill, index, item.copy(name = v, productId = "")) { bill = it }
+                                    productDropdownExpanded = true
+                                },
+                                label = { Text("Product / Item Name *") },
+                                placeholder = { Text("Type to search saved products...") },
+                                trailingIcon = {
+                                    if (products.isNotEmpty()) {
+                                        IconButton(onClick = { productDropdownExpanded = !productDropdownExpanded }) {
+                                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Show products")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("line_item_name_$index")
+                            )
+                            DropdownMenu(
+                                expanded = productDropdownExpanded && matchingProducts.isNotEmpty(),
+                                onDismissRequest = { productDropdownExpanded = false },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth(0.9f).heightIn(max = 280.dp)
+                            ) {
+                                matchingProducts.forEach { prod ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(prod.name, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    "HSN: ${prod.hsn.ifBlank { "—" }} • Rate: ₹${trimDouble(prod.sellingPrice)} (${if (prod.isTaxInclusive) "Incl. GST" else "Excl. GST"}) • GST ${prod.taxPercent.toInt()}%",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            // Final price is accurately considered from products tab
+                                            val calculatedRate = if (prod.isTaxInclusive && !bill.options.taxInclusive && !isZeroTaxDoc && prod.taxPercent > 0) {
+                                                GstEngine.r2(prod.sellingPrice / (1.0 + prod.taxPercent / 100.0))
+                                            } else {
+                                                prod.sellingPrice
+                                            }
+                                            val updatedItem = item.copy(
+                                                productId = prod.id,
+                                                name = prod.name,
+                                                hsn = prod.hsn,
+                                                unit = prod.unit.ifBlank { "Pcs" },
+                                                rate = calculatedRate,
+                                                mrp = prod.mrp,
+                                                taxPercent = if (isZeroTaxDoc) 0.0 else prod.taxPercent
+                                            )
+                                            updateLine(bill, index, updatedItem) { bill = it }
+                                            productDropdownExpanded = false
+                                        }
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = item.batchNo,
-                            onValueChange = { v -> updateLine(bill, index, item.copy(batchNo = v)) { bill = it } },
-                            label = { Text("Batch No (opt)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = item.serialNo,
-                            onValueChange = { v -> updateLine(bill, index, item.copy(serialNo = v)) { bill = it } },
-                            label = { Text("Serial No (opt)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = item.hsn,
+                                onValueChange = { v -> updateLine(bill, index, item.copy(hsn = v)) { bill = it } },
+                                label = { Text("HSN/SAC") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = if (item.quantity == 0.0) "" else trimDouble(item.quantity),
+                                onValueChange = { v -> updateLine(bill, index, item.copy(quantity = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
+                                label = { Text("Qty") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(0.8f)
+                            )
+                            DropdownSelector(
+                                label = "Unit",
+                                selectedLabel = item.unit,
+                                options = GstEngine.DEFAULT_UNITS.map { it to it },
+                                onSelect = { u -> updateLine(bill, index, item.copy(unit = u)) { bill = it } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Taxable: ${GstEngine.formatCurrency(comp?.taxable ?: 0.0, currency)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "Line Total: ${GstEngine.formatCurrency((comp?.taxable ?: 0.0) + (comp?.tax ?: 0.0) + (comp?.cess ?: 0.0), currency)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = if (item.rate == 0.0) "" else trimDouble(item.rate),
+                                onValueChange = { v -> updateLine(bill, index, item.copy(rate = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
+                                label = { Text("Rate ($currency)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = if (item.discount == 0.0) "" else trimDouble(item.discount),
+                                onValueChange = { v -> updateLine(bill, index, item.copy(discount = v.toDoubleOrNull() ?: 0.0)) { bill = it } },
+                                label = { Text(if (item.discountType == "percent") "Disc %" else "Disc") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(0.9f)
+                            )
+                            FilterChip(
+                                selected = item.discountType == "percent",
+                                onClick = {
+                                    val nextType = if (item.discountType == "percent") "fixed" else "percent"
+                                    updateLine(bill, index, item.copy(discountType = nextType)) { bill = it }
+                                },
+                                label = { Text(if (item.discountType == "percent") "%" else "₹") },
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+
+                        if (!isExportInvoice && effectiveOptions.showGst) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("GST:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                listOf(0.0, 5.0, 12.0, 18.0, 28.0, 40.0).forEach { rate ->
+                                    FilterChip(
+                                        selected = item.taxPercent == rate,
+                                        onClick = { updateLine(bill, index, item.copy(taxPercent = rate)) { bill = it } },
+                                        shape = RoundedCornerShape(50),
+                                        label = { Text("${rate.toInt()}%") }
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Taxable: ${GstEngine.formatCurrency(comp?.taxable ?: 0.0, currency)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Total: ${GstEngine.formatCurrency(lineTotal, currency)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

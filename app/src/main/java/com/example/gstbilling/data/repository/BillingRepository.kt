@@ -144,6 +144,10 @@ class BillingRepository(
         list.mapNotNull { runCatching { json.decodeFromString<RecurringTemplate>(it.payloadJson) }.getOrNull() }
     }
 
+    val rawMaterialsFlow: Flow<List<RawMaterialItem>> = dao.observeRawMaterials().map { list ->
+        list.map { it.toDomain() }
+    }
+
     val numberSettingsFlow: Flow<InvoiceNumberSettings> = dao.observeAllMeta().map { list ->
         val raw = list.firstOrNull { it.key == META_NUMBER_SETTINGS }?.value
         if (raw.isNullOrBlank()) InvoiceNumberSettings()
@@ -402,6 +406,28 @@ class BillingRepository(
         )
         dao.upsertInvoice(finalDoc.toEntity(json.encodeToString(finalDoc)))
         clearTombstone("bill", id)
+
+        // Automatically save new client into clients repository if not already saved
+        val trimmedClientName = bill.clientName.trim()
+        if (trimmedClientName.isNotBlank()) {
+            val allExisting = dao.getAllClients()
+            val alreadyExists = allExisting.any { it.name.trim().equals(trimmedClientName, ignoreCase = true) }
+            if (!alreadyExists) {
+                val newCli = ClientRecord(
+                    id = "cli_${UUID.randomUUID().toString().take(8)}",
+                    name = trimmedClientName,
+                    gstin = bill.clientGstin.trim(),
+                    phone = bill.clientPhone.trim(),
+                    address = bill.clientAddress.trim(),
+                    state = bill.clientState.trim(),
+                    country = bill.clientCountry.ifBlank { "India" },
+                    isSez = bill.clientIsSez,
+                    partyType = "customer"
+                )
+                dao.upsertClient(newCli.toEntity())
+            }
+        }
+
         scheduleAutoSync()
         return finalDoc
     }
@@ -565,21 +591,77 @@ class BillingRepository(
         val existing = dao.getPurchaseById(id)?.let {
             runCatching { json.decodeFromString<PurchaseRecord>(it.payloadJson) }.getOrNull()
         }
-        val prevStock = existing?.stockApplied ?: emptyMap()
+        val isDebit = purchase.purchaseType == "debit_note"
+        val sign = if (isDebit) -1.0 else 1.0
         val nextStock = mutableMapOf<String, Double>()
         purchase.items.forEach { item ->
             if (item.productId.isNotBlank() && item.quantity > 0.0) {
-                nextStock[item.productId] = GstEngine.r2((nextStock[item.productId] ?: 0.0) + item.quantity)
+                nextStock[item.productId] = GstEngine.r2((nextStock[item.productId] ?: 0.0) + sign * item.quantity)
             }
         }
+        val prevStock = existing?.stockApplied ?: emptyMap()
         val delta = GstEngine.stockDelta(prevStock, nextStock)
         applyStockDelta(delta)
 
         val saved = purchase.copy(id = id, stockApplied = nextStock)
         dao.upsertPurchase(saved.toEntity(json.encodeToString(saved)))
         clearTombstone("purchase", id)
+
+        // Automatically save supplier into clients directory if not already saved
+        val trimmedSupplier = purchase.supplierName.trim()
+        if (trimmedSupplier.isNotBlank()) {
+            val allExisting = dao.getAllClients()
+            val alreadyExists = allExisting.any { it.name.trim().equals(trimmedSupplier, ignoreCase = true) }
+            if (!alreadyExists) {
+                val newSupplier = ClientRecord(
+                    id = "cli_${UUID.randomUUID().toString().take(8)}",
+                    name = trimmedSupplier,
+                    gstin = purchase.supplierGstin.trim(),
+                    phone = purchase.supplierPhone.trim(),
+                    address = purchase.supplierAddress.trim(),
+                    state = purchase.supplierState.trim(),
+                    partyType = "supplier"
+                )
+                dao.upsertClient(newSupplier.toEntity())
+            }
+        }
+
         scheduleAutoSync()
         return saved
+    }
+
+    // ---- Raw Materials (BOM) ----
+    suspend fun saveRawMaterial(item: RawMaterialItem): RawMaterialItem {
+        val id = item.id.ifBlank { "rm_${UUID.randomUUID().toString().take(8)}" }
+        val saved = item.copy(id = id)
+        dao.upsertRawMaterial(saved.toEntity())
+        clearTombstone("raw_material", id)
+        scheduleAutoSync()
+        return saved
+    }
+
+    suspend fun deleteRawMaterial(id: String) {
+        dao.deleteRawMaterial(id)
+        recordTombstone("raw_material", id)
+        scheduleAutoSync()
+    }
+
+    suspend fun adjustRawMaterialStock(id: String, delta: Double) {
+        dao.updateRawMaterialStock(id, delta)
+        scheduleAutoSync()
+    }
+
+    suspend fun recordManufacturing(finalProductId: String, unitsToProduce: Double) {
+        if (unitsToProduce <= 0.0) return
+        val rawList = dao.getAllRawMaterials().filter { it.finalProductId == finalProductId }
+        rawList.forEach { rm ->
+            val needed = GstEngine.r2(rm.qtyRequiredPerUnit * unitsToProduce)
+            if (needed > 0.0) {
+                dao.updateRawMaterialStock(rm.id, -needed)
+            }
+        }
+        adjustProductStock(finalProductId, unitsToProduce)
+        scheduleAutoSync()
     }
 
     suspend fun deletePurchase(id: String) {
@@ -948,21 +1030,115 @@ private fun BillDocument.toEntity(payload: String) = InvoiceEntity(
 )
 
 private fun ClientEntity.toDomain() = ClientRecord(
-    id, name, gstin, phone, email, address, state, country, isSez, creditLimit, openingBalance, notes
+    id = id,
+    name = name,
+    gstin = gstin,
+    phone = phone,
+    email = email,
+    address = address,
+    state = state,
+    country = country,
+    isSez = isSez,
+    creditLimit = creditLimit,
+    openingBalance = openingBalance,
+    partyType = partyType.ifBlank { "customer" },
+    notes = notes
 )
 
 private fun ClientRecord.toEntity() = ClientEntity(
-    id, name, gstin, phone, email, address, state, country, isSez, creditLimit, openingBalance, notes
+    id = id,
+    name = name,
+    gstin = gstin,
+    phone = phone,
+    email = email,
+    address = address,
+    state = state,
+    country = country,
+    isSez = isSez,
+    creditLimit = creditLimit,
+    openingBalance = openingBalance,
+    partyType = partyType.ifBlank { "customer" },
+    notes = notes
 )
 
 private fun ProductEntity.toDomain() = ProductRecord(
-    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand,
-    batchNo, mfgDate, expiryDate, serialNo, isManufactured, rawMaterialNotes
+    id = id,
+    kind = kind,
+    name = name,
+    description = description,
+    hsn = hsn,
+    purchasePrice = purchasePrice,
+    sellingPrice = sellingPrice,
+    mrp = mrp,
+    taxPercent = taxPercent,
+    cessPercent = cessPercent,
+    unit = unit,
+    stock = stock,
+    category = category,
+    brand = brand,
+    batchNo = batchNo,
+    mfgDate = mfgDate,
+    expiryDate = expiryDate,
+    serialNo = serialNo,
+    isManufactured = isManufactured,
+    isTaxInclusive = isTaxInclusive,
+    rawMaterialNotes = rawMaterialNotes
 )
 
 private fun ProductRecord.toEntity() = ProductEntity(
-    id, kind, name, description, hsn, purchasePrice, sellingPrice, mrp, taxPercent, cessPercent, unit, stock, category, brand,
-    batchNo, mfgDate, expiryDate, serialNo, isManufactured, rawMaterialNotes
+    id = id,
+    kind = kind,
+    name = name,
+    description = description,
+    hsn = hsn,
+    purchasePrice = purchasePrice,
+    sellingPrice = sellingPrice,
+    mrp = mrp,
+    taxPercent = taxPercent,
+    cessPercent = cessPercent,
+    unit = unit,
+    stock = stock,
+    category = category,
+    brand = brand,
+    batchNo = batchNo,
+    mfgDate = mfgDate,
+    expiryDate = expiryDate,
+    serialNo = serialNo,
+    isManufactured = isManufactured,
+    isTaxInclusive = isTaxInclusive,
+    rawMaterialNotes = rawMaterialNotes
+)
+
+private fun RawMaterialEntity.toDomain() = RawMaterialItem(
+    id = id,
+    finalProductId = finalProductId,
+    finalProductName = finalProductName,
+    rawMaterialName = rawMaterialName,
+    itemCode = itemCode,
+    stock = stock,
+    unit = unit,
+    purchaseDate = purchaseDate,
+    purchasePrice = purchasePrice,
+    qtyRequiredPerUnit = qtyRequiredPerUnit,
+    supplierName = supplierName,
+    notes = notes,
+    createdAt = createdAt
+)
+
+private fun RawMaterialItem.toEntity() = RawMaterialEntity(
+    id = id,
+    finalProductId = finalProductId,
+    finalProductName = finalProductName,
+    rawMaterialName = rawMaterialName,
+    itemCode = itemCode,
+    stock = stock,
+    unit = unit,
+    purchaseDate = purchaseDate,
+    purchasePrice = purchasePrice,
+    qtyRequiredPerUnit = qtyRequiredPerUnit,
+    supplierName = supplierName,
+    notes = notes,
+    createdAt = createdAt
 )
 
 private fun PurchaseRecord.toEntity(payload: String) = PurchaseEntity(

@@ -149,6 +149,11 @@ fun ProductsScreen(viewModel: BillingViewModel) {
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(GstEngine.formatCurrency(p.sellingPrice), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (p.isTaxInclusive) "Incl. GST" else "Excl. GST",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (p.isTaxInclusive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 if (p.purchasePrice > 0) {
                                     Text("Buy: ${GstEngine.formatCurrency(p.purchasePrice)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -256,6 +261,7 @@ private fun ProductFormDialog(
     var expiryDate by remember { mutableStateOf(initial.expiryDate) }
     var serialNo by remember { mutableStateOf(initial.serialNo) }
     var isManufactured by remember { mutableStateOf(initial.isManufactured) }
+    var isTaxInclusive by remember { mutableStateOf(initial.isTaxInclusive) }
     var rawMaterialNotes by remember { mutableStateOf(initial.rawMaterialNotes) }
 
     AlertDialog(
@@ -291,6 +297,19 @@ private fun ProductFormDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tax Option:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    FilterChip(
+                        selected = !isTaxInclusive,
+                        onClick = { isTaxInclusive = false },
+                        label = { Text("Excl. GST") }
+                    )
+                    FilterChip(
+                        selected = isTaxInclusive,
+                        onClick = { isTaxInclusive = true },
+                        label = { Text("Price Incl. GST") }
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,6 +387,7 @@ private fun ProductFormDialog(
                                 expiryDate = expiryDate.trim(),
                                 serialNo = serialNo.trim(),
                                 isManufactured = isManufactured,
+                                isTaxInclusive = isTaxInclusive,
                                 rawMaterialNotes = rawMaterialNotes.trim()
                             )
                         )

@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CashEntryEntity::class,
         RecurringEntity::class,
         AppMetaEntity::class,
-        UserEntity::class
+        UserEntity::class,
+        RawMaterialEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -78,6 +79,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clients ADD COLUMN partyType TEXT NOT NULL DEFAULT 'customer'")
+                db.execSQL("ALTER TABLE products ADD COLUMN isTaxInclusive INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS raw_materials (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        finalProductId TEXT NOT NULL,
+                        finalProductName TEXT NOT NULL,
+                        rawMaterialName TEXT NOT NULL,
+                        itemCode TEXT NOT NULL,
+                        stock REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        purchaseDate TEXT NOT NULL,
+                        purchasePrice REAL NOT NULL,
+                        qtyRequiredPerUnit REAL NOT NULL,
+                        supplierName TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -85,7 +112,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "free_gst_billing.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

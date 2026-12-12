@@ -235,6 +235,7 @@ data class ClientRecord(
     val isSez: Boolean = false,
     val creditLimit: Double = 0.0,
     val openingBalance: Double = 0.0,
+    val partyType: String = "customer", // customer | supplier | both
     val notes: String = ""
 )
 
@@ -259,7 +260,25 @@ data class ProductRecord(
     val expiryDate: String = "",
     val serialNo: String = "",
     val isManufactured: Boolean = false,
+    val isTaxInclusive: Boolean = false, // true = sellingPrice includes GST
     val rawMaterialNotes: String = ""
+)
+
+@Serializable
+data class RawMaterialItem(
+    val id: String = "",
+    val finalProductId: String = "",       // Linked manufactured product ID
+    val finalProductName: String = "",
+    val rawMaterialName: String = "",
+    val itemCode: String = "",
+    val stock: Double = 0.0,
+    val unit: String = "Pcs",
+    val purchaseDate: String = "",
+    val purchasePrice: Double = 0.0,
+    val qtyRequiredPerUnit: Double = 1.0,  // Raw material needed per 1 final product
+    val supplierName: String = "",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 @Serializable
@@ -319,6 +338,8 @@ data class PurchaseItem(
 data class PurchaseRecord(
     val id: String = "",
     val profileId: String = "default",
+    val purchaseType: String = "purchase", // purchase | debit_note (Purchase Return)
+    val originalInvoiceRef: String = "",
     val date: String = "",
     val isPartyPurchase: Boolean = true,
     val partyId: String = "",
@@ -557,6 +578,7 @@ data class BackupBundle(
     val cashEntries: List<CashBookEntry> = emptyList(),
     val recurring: List<RecurringTemplate> = emptyList(),
     val users: List<AppUser> = emptyList(),
+    val rawMaterials: List<RawMaterialItem> = emptyList(),
     val deletedIds: Map<String, Long> = emptyMap(),
     val numberSettings: InvoiceNumberSettings = InvoiceNumberSettings(),
     val stockAlertSettings: StockAlertSettings = StockAlertSettings()

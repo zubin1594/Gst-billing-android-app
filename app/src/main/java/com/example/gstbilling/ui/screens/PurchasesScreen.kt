@@ -1,6 +1,7 @@
 package com.example.gstbilling.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,12 +41,14 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
 
     var search by remember { mutableStateOf("") }
     var partyFilter by remember { mutableStateOf("all") } // all | party | non-party
+    var docTypeFilter by remember { mutableStateOf("all") } // all | purchase | debit_note
     var editing by remember { mutableStateOf<PurchaseRecord?>(null) }
 
-    val totalPurchases = remember(purchases) { purchases.sumOf { it.totalAmount } }
-    val totalItc = remember(purchases) { purchases.sumOf { it.totalTax + it.cessAmount } }
+    val totalPurchases = remember(purchases) { purchases.filter { it.purchaseType != "debit_note" }.sumOf { it.totalAmount } }
+    val totalReturns = remember(purchases) { purchases.filter { it.purchaseType == "debit_note" }.sumOf { it.totalAmount } }
+    val totalItc = remember(purchases) { purchases.sumOf { (if (it.purchaseType == "debit_note") -1 else 1) * (it.totalTax + it.cessAmount) } }
 
-    val filtered = remember(purchases, search, partyFilter) {
+    val filtered = remember(purchases, search, partyFilter, docTypeFilter) {
         val q = search.trim().lowercase()
         purchases.filter { p ->
             val matchParty = when (partyFilter) {
@@ -53,12 +56,17 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
                 "non-party" -> !p.isPartyPurchase
                 else -> true
             }
+            val matchType = when (docTypeFilter) {
+                "purchase" -> p.purchaseType != "debit_note"
+                "debit_note" -> p.purchaseType == "debit_note"
+                else -> true
+            }
             val matchQ = q.isEmpty() ||
                 p.supplierName.lowercase().contains(q) ||
                 p.supplierGstin.lowercase().contains(q) ||
                 p.invoiceNumber.lowercase().contains(q) ||
                 p.items.any { it.name.lowercase().contains(q) }
-            matchParty && matchQ
+            matchParty && matchType && matchQ
         }
     }
 
@@ -74,14 +82,14 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
                 StatKpiCard(
                     label = "Total Purchases",
                     value = GstEngine.formatCurrency(totalPurchases),
-                    subtitle = "${purchases.size} bills",
+                    subtitle = "${purchases.count { it.purchaseType != "debit_note" }} bills",
                     icon = Icons.Default.ShoppingCart,
                     modifier = Modifier.weight(1f)
                 )
                 StatKpiCard(
-                    label = "Eligible ITC",
+                    label = if (totalReturns > 0) "Debit Notes: ${GstEngine.formatCurrency(totalReturns)}" else "Eligible ITC",
                     value = GstEngine.formatCurrency(totalItc),
-                    subtitle = "Input GST Credit",
+                    subtitle = if (totalReturns > 0) "Net Input Tax Credit" else "Input GST Credit",
                     accentColor = StatusPaid,
                     icon = Icons.Default.Verified,
                     modifier = Modifier.weight(1f)
@@ -104,6 +112,7 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
                             editing = PurchaseRecord(
                                 date = GstEngine.localToday(),
                                 isPartyPurchase = true,
+                                purchaseType = "purchase",
                                 items = listOf(PurchaseItem(quantity = 1.0, taxPercent = 18.0))
                             )
                         },
@@ -112,16 +121,31 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
                         Icon(Icons.Default.Add, contentDescription = "Add Purchase Bill")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All (${purchases.size})") })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(selected = docTypeFilter == "all", onClick = { docTypeFilter = "all" }, label = { Text("All (${purchases.size})") })
+                    FilterChip(
+                        selected = docTypeFilter == "purchase",
+                        onClick = { docTypeFilter = "purchase" },
+                        label = { Text("Purchases (${purchases.count { it.purchaseType != "debit_note" }})") }
+                    )
+                    FilterChip(
+                        selected = docTypeFilter == "debit_note",
+                        onClick = { docTypeFilter = "debit_note" },
+                        label = { Text("Debit Notes / Returns (${purchases.count { it.purchaseType == "debit_note" }})") }
+                    )
                     FilterChip(
                         selected = partyFilter == "party",
-                        onClick = { partyFilter = "party" },
+                        onClick = { partyFilter = if (partyFilter == "party") "all" else "party" },
                         label = { Text("Party (${purchases.count { it.isPartyPurchase }})") }
                     )
                     FilterChip(
                         selected = partyFilter == "non-party",
-                        onClick = { partyFilter = "non-party" },
+                        onClick = { partyFilter = if (partyFilter == "non-party") "all" else "non-party" },
                         label = { Text("Non-Party (${purchases.count { !it.isPartyPurchase }})") }
                     )
                 }
@@ -161,15 +185,30 @@ fun PurchasesScreen(viewModel: BillingViewModel) {
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Surface(
-                                        color = if (p.isPartyPurchase) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            if (p.isPartyPurchase) "Party" else "Non-Party",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                    if (p.purchaseType == "debit_note") {
+                                        Surface(
+                                            color = StatusOverdue.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                "Debit Note / Return",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = StatusOverdue,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Surface(
+                                            color = if (p.isPartyPurchase) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                if (p.isPartyPurchase) "Party" else "Non-Party",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 Text(
@@ -238,6 +277,7 @@ private fun PurchaseFormDialog(
     onDismiss: () -> Unit,
     onSave: (PurchaseRecord) -> Unit
 ) {
+    var purchaseType by remember { mutableStateOf(initial.purchaseType.ifBlank { "purchase" }) }
     var isPartyPurchase by remember { mutableStateOf(initial.isPartyPurchase) }
     var partyId by remember { mutableStateOf(initial.partyId) }
     var supplierName by remember { mutableStateOf(initial.supplierName) }
@@ -252,6 +292,9 @@ private fun PurchaseFormDialog(
             else listOf(PurchaseItem(quantity = 1.0, taxPercent = 18.0))
         )
     }
+    var expandedItemIndex by remember { mutableStateOf<Int?>(0) }
+    var supplierDropdownExpanded by remember { mutableStateOf(false) }
+
     var interstate by remember { mutableStateOf(initial.interstate) }
     var reverseCharge by remember { mutableStateOf(initial.reverseCharge) }
     var paymentStatus by remember { mutableStateOf(initial.paymentStatus) }
@@ -289,9 +332,17 @@ private fun PurchaseFormDialog(
         PurchaseCalc(rTaxable, rTax, rCess, tcsAmt, tdsRate, tdsAmt, grand)
     }
 
+    val isDebitNote = purchaseType == "debit_note"
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Item Purchase" else "Edit Purchase Bill") },
+        title = {
+            Text(
+                if (isDebitNote) "Purchase Return (Debit Note)"
+                else if (initial.id.isBlank()) "Add Item Purchase"
+                else "Edit Purchase Bill"
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -299,6 +350,20 @@ private fun PurchaseFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Purchase Bill vs Purchase Return (Debit Note) Toggle
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = purchaseType == "purchase",
+                        onClick = { purchaseType = "purchase" },
+                        label = { Text("Purchase Bill") }
+                    )
+                    FilterChip(
+                        selected = purchaseType == "debit_note",
+                        onClick = { purchaseType = "debit_note" },
+                        label = { Text("Purchase Return (Debit Note)") }
+                    )
+                }
+
                 // Party vs Non-Party Toggle
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
@@ -320,23 +385,73 @@ private fun PurchaseFormDialog(
                 }
 
                 if (isPartyPurchase) {
-                    if (clients.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = { showPartyPicker = true },
+                    val matchingSuppliers = remember(supplierName, clients) {
+                        if (supplierName.isBlank()) clients.take(6)
+                        else clients.filter {
+                            it.name.contains(supplierName.trim(), ignoreCase = true) ||
+                                it.phone.contains(supplierName.trim(), ignoreCase = true) ||
+                                it.gstin.contains(supplierName.trim(), ignoreCase = true)
+                        }.take(8)
+                    }
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = supplierName,
+                            onValueChange = {
+                                supplierName = it
+                                supplierDropdownExpanded = true
+                            },
+                            label = { Text("Party / Supplier Name *") },
+                            placeholder = { Text("Type to search saved suppliers...") },
+                            trailingIcon = {
+                                if (clients.isNotEmpty()) {
+                                    IconButton(onClick = { supplierDropdownExpanded = !supplierDropdownExpanded }) {
+                                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Show suppliers")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
+                        )
+                        DropdownMenu(
+                            expanded = supplierDropdownExpanded && matchingSuppliers.isNotEmpty(),
+                            onDismissRequest = { supplierDropdownExpanded = false },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth(0.85f).heightIn(max = 260.dp)
                         ) {
-                            Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (partyId.isNotBlank()) "Change Selected Party" else "Pick Saved Party / Supplier")
+                            matchingSuppliers.forEach { c ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(c.name, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                listOfNotNull(
+                                                    c.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+                                                    c.state.takeIf { it.isNotBlank() },
+                                                    c.phone.takeIf { it.isNotBlank() }
+                                                ).joinToString(" • "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        partyId = c.id
+                                        supplierName = c.name
+                                        supplierGstin = c.gstin
+                                        supplierPhone = c.phone
+                                        supplierState = c.state
+                                        if (businessState.isNotBlank() && c.state.isNotBlank()) {
+                                            interstate = !c.state.equals(businessState, ignoreCase = true)
+                                        }
+                                        supplierDropdownExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
-                    OutlinedTextField(
-                        value = supplierName,
-                        onValueChange = { supplierName = it },
-                        label = { Text("Party / Supplier Name *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = supplierGstin,
@@ -353,6 +468,7 @@ private fun PurchaseFormDialog(
                             },
                             label = { Text("Supplier GSTIN") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -360,6 +476,7 @@ private fun PurchaseFormDialog(
                             onValueChange = { supplierPhone = it },
                             label = { Text("Phone") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(0.8f)
                         )
                     }
@@ -370,6 +487,7 @@ private fun PurchaseFormDialog(
                         label = { Text("Vendor / Shop Name (optional)") },
                         placeholder = { Text("Cash / Walk-in Purchase") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -377,6 +495,7 @@ private fun PurchaseFormDialog(
                         onValueChange = { supplierPhone = it },
                         label = { Text("Contact Phone (optional)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -385,8 +504,9 @@ private fun PurchaseFormDialog(
                     OutlinedTextField(
                         value = invoiceNumber,
                         onValueChange = { invoiceNumber = it },
-                        label = { Text("Bill / Ref No") },
+                        label = { Text(if (isDebitNote) "Debit Note Ref No" else "Bill / Ref No") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -394,6 +514,7 @@ private fun PurchaseFormDialog(
                         onValueChange = { date = it },
                         label = { Text("Date") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -404,106 +525,209 @@ private fun PurchaseFormDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Purchased Items (${items.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { items = items + PurchaseItem(quantity = 1.0, taxPercent = 18.0) }) {
+                    Text("Items (${items.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = {
+                        val newIdx = items.size
+                        items = items + PurchaseItem(quantity = 1.0, taxPercent = 18.0)
+                        expandedItemIndex = newIdx // Auto-collapses previous, expands new!
+                    }) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Add Item")
                     }
                 }
 
+                // Accordion Line Items (Auto-collapses on adding next product)
                 items.forEachIndexed { idx, item ->
+                    val isExpanded = expandedItemIndex == idx
+                    val gross = item.quantity * item.rate
+                    val disc = if (item.discountType == "percent") gross * item.discount.coerceIn(0.0, 100.0) / 100.0 else item.discount.coerceAtMost(gross)
+                    val lineTaxable = (gross - disc).coerceAtLeast(0.0)
+                    val lineTotal = lineTaxable + (lineTaxable * item.taxPercent / 100.0)
+
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isExpanded) MaterialTheme.colorScheme.surface.copy(alpha = 0.95f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Accordion Header Bar
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expandedItemIndex = if (isExpanded) null else idx }
+                                    .padding(vertical = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Item #${idx + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                Row {
-                                    if (products.isNotEmpty()) {
-                                        TextButton(onClick = { showProductPickerIdx = idx }) { Text("From Catalog") }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Column {
+                                        Text(
+                                            "Item #${idx + 1}: ${item.name.ifBlank { "Select Product" }}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (!isExpanded) {
+                                            Text(
+                                                "${trimPurchaseDouble(item.quantity)} ${item.unit} @ ₹${trimPurchaseDouble(item.rate)} → ${GstEngine.formatCurrency(lineTotal)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
+                                }
+                                Row {
                                     if (items.size > 1) {
-                                        IconButton(onClick = { items = items.filterIndexed { i, _ -> i != idx } }) {
+                                        IconButton(onClick = {
+                                            items = items.filterIndexed { i, _ -> i != idx }
+                                            if (expandedItemIndex == idx) expandedItemIndex = null
+                                        }) {
                                             Icon(Icons.Default.Close, contentDescription = "Remove item", modifier = Modifier.size(18.dp), tint = StatusOverdue)
                                         }
                                     }
                                 }
                             }
-                            OutlinedTextField(
-                                value = item.name,
-                                onValueChange = { v -> items = items.updateAt(idx, item.copy(name = v)) },
-                                label = { Text("Item Name *") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
-                                    value = if (item.quantity == 0.0) "" else trimPurchaseDouble(item.quantity),
-                                    onValueChange = { v -> items = items.updateAt(idx, item.copy(quantity = v.toDoubleOrNull() ?: 0.0)) },
-                                    label = { Text("Qty") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.75f)
-                                )
-                                OutlinedTextField(
-                                    value = if (item.rate == 0.0) "" else trimPurchaseDouble(item.rate),
-                                    onValueChange = { v -> items = items.updateAt(idx, item.copy(rate = v.toDoubleOrNull() ?: 0.0)) },
-                                    label = { Text("Rate") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = if (item.discount == 0.0) "" else trimPurchaseDouble(item.discount),
-                                    onValueChange = { v -> items = items.updateAt(idx, item.copy(discount = v.toDoubleOrNull() ?: 0.0)) },
-                                    label = { Text("Disc") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.75f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("GST:", style = MaterialTheme.typography.labelSmall)
-                                listOf(0.0, 5.0, 12.0, 18.0, 28.0).forEach { r ->
-                                    FilterChip(
-                                        selected = item.taxPercent == r,
-                                        onClick = { items = items.updateAt(idx, item.copy(taxPercent = r)) },
-                                        label = { Text("${r.toInt()}%") }
+
+                            if (isExpanded) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                // Product Recommendation Dropdown from Catalog
+                                var productDropdownExpanded by remember { mutableStateOf(false) }
+                                val matchingProducts = remember(item.name, products) {
+                                    if (item.name.isBlank()) products.take(6)
+                                    else products.filter {
+                                        it.name.contains(item.name.trim(), ignoreCase = true) ||
+                                            it.hsn.contains(item.name.trim(), ignoreCase = true)
+                                    }.take(8)
+                                }
+
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedTextField(
+                                        value = item.name,
+                                        onValueChange = { v ->
+                                            items = items.updateAt(idx, item.copy(name = v, productId = ""))
+                                            productDropdownExpanded = true
+                                        },
+                                        label = { Text("Item Name *") },
+                                        placeholder = { Text("Search catalog products...") },
+                                        trailingIcon = {
+                                            if (products.isNotEmpty()) {
+                                                IconButton(onClick = { productDropdownExpanded = !productDropdownExpanded }) {
+                                                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Show products")
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    DropdownMenu(
+                                        expanded = productDropdownExpanded && matchingProducts.isNotEmpty(),
+                                        onDismissRequest = { productDropdownExpanded = false },
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth(0.85f).heightIn(max = 260.dp)
+                                    ) {
+                                        matchingProducts.forEach { prod ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(prod.name, fontWeight = FontWeight.Bold)
+                                                        val buyPrice = if (prod.purchasePrice > 0) prod.purchasePrice else prod.sellingPrice
+                                                        Text(
+                                                            "Buy Rate: ₹${trimPurchaseDouble(buyPrice)} • HSN: ${prod.hsn.ifBlank { "—" }} • GST ${prod.taxPercent.toInt()}%",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    val buyRate = if (prod.purchasePrice > 0) prod.purchasePrice else prod.sellingPrice
+                                                    items = items.updateAt(
+                                                        idx,
+                                                        item.copy(
+                                                            productId = prod.id,
+                                                            name = prod.name,
+                                                            hsn = prod.hsn,
+                                                            unit = prod.unit.ifBlank { "Pcs" },
+                                                            rate = buyRate,
+                                                            taxPercent = prod.taxPercent
+                                                        )
+                                                    )
+                                                    productDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = if (item.quantity == 0.0) "" else trimPurchaseDouble(item.quantity),
+                                        onValueChange = { v -> items = items.updateAt(idx, item.copy(quantity = v.toDoubleOrNull() ?: 0.0)) },
+                                        label = { Text("Qty") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(0.75f)
+                                    )
+                                    OutlinedTextField(
+                                        value = if (item.rate == 0.0) "" else trimPurchaseDouble(item.rate),
+                                        onValueChange = { v -> items = items.updateAt(idx, item.copy(rate = v.toDoubleOrNull() ?: 0.0)) },
+                                        label = { Text("Rate") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = if (item.discount == 0.0) "" else trimPurchaseDouble(item.discount),
+                                        onValueChange = { v -> items = items.updateAt(idx, item.copy(discount = v.toDoubleOrNull() ?: 0.0)) },
+                                        label = { Text("Disc") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(0.75f)
                                     )
                                 }
-                                FilterChip(
-                                    selected = item.isRawMaterial,
-                                    onClick = { items = items.updateAt(idx, item.copy(isRawMaterial = !item.isRawMaterial)) },
-                                    label = { Text("Raw Material") }
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
-                                    value = item.batchNo,
-                                    onValueChange = { v -> items = items.updateAt(idx, item.copy(batchNo = v)) },
-                                    label = { Text("Batch (opt)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = item.serialNo,
-                                    onValueChange = { v -> items = items.updateAt(idx, item.copy(serialNo = v)) },
-                                    label = { Text("Serial (opt)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("GST:", style = MaterialTheme.typography.labelSmall)
+                                    listOf(0.0, 5.0, 12.0, 18.0, 28.0).forEach { r ->
+                                        FilterChip(
+                                            selected = item.taxPercent == r,
+                                            onClick = { items = items.updateAt(idx, item.copy(taxPercent = r)) },
+                                            label = { Text("${r.toInt()}%") }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = item.isRawMaterial,
+                                        onClick = { items = items.updateAt(idx, item.copy(isRawMaterial = !item.isRawMaterial)) },
+                                        label = { Text("Raw Material") }
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Taxable: ${GstEngine.formatCurrency(lineTaxable)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Total: ${GstEngine.formatCurrency(lineTotal)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
@@ -603,6 +827,7 @@ private fun PurchaseFormDialog(
                         }
                         onSave(
                             initial.copy(
+                                purchaseType = purchaseType,
                                 date = date,
                                 isPartyPurchase = isPartyPurchase,
                                 partyId = if (isPartyPurchase) partyId else "",

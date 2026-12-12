@@ -162,4 +162,23 @@ interface BillingDao {
 
     @Query("DELETE FROM app_users WHERE id = :id")
     suspend fun deleteUser(id: String)
+
+    // Raw Materials (BOM)
+    @Query("SELECT * FROM raw_materials ORDER BY rawMaterialName ASC")
+    fun observeRawMaterials(): Flow<List<RawMaterialEntity>>
+
+    @Query("SELECT * FROM raw_materials")
+    suspend fun getAllRawMaterials(): List<RawMaterialEntity>
+
+    @Query("SELECT * FROM raw_materials WHERE finalProductId = :finalProductId ORDER BY rawMaterialName ASC")
+    fun observeRawMaterialsForProduct(finalProductId: String): Flow<List<RawMaterialEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRawMaterial(item: RawMaterialEntity)
+
+    @Query("DELETE FROM raw_materials WHERE id = :id")
+    suspend fun deleteRawMaterial(id: String)
+
+    @Query("UPDATE raw_materials SET stock = stock + :delta WHERE id = :id")
+    suspend fun updateRawMaterialStock(id: String, delta: Double)
 }

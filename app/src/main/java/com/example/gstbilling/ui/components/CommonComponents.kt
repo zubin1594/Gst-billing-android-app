@@ -45,15 +45,41 @@ fun CrmGlassBackdrop(
             .fillMaxSize()
             .background(bg)
     ) {
-        // Soft Gaussian-blurred ambient mesh orbs
+        // Multi-point Gaussian-blurred atmospheric CRM lighting mesh
+        Box(
+            modifier = Modifier
+                .size(320.dp)
+                .offset(x = (-90).dp, y = (-50).dp)
+                .blur(80.dp)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent)
+                    ),
+                    shape = CircleShape
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(280.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 90.dp, y = 140.dp)
+                .blur(80.dp)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondary.copy(alpha = 0.18f), Color.Transparent)
+                    ),
+                    shape = CircleShape
+                )
+        )
         Box(
             modifier = Modifier
                 .size(260.dp)
-                .offset(x = (-70).dp, y = (-40).dp)
-                .blur(72.dp)
+                .align(Alignment.CenterStart)
+                .offset(x = (-60).dp, y = 180.dp)
+                .blur(80.dp)
                 .background(
                     brush = Brush.radialGradient(
-                        colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent)
+                        colors = listOf(tertiary.copy(alpha = 0.14f), Color.Transparent)
                     ),
                     shape = CircleShape
                 )
@@ -61,30 +87,39 @@ fun CrmGlassBackdrop(
         Box(
             modifier = Modifier
                 .size(240.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 80.dp, y = 120.dp)
-                .blur(72.dp)
+                .align(Alignment.BottomEnd)
+                .offset(x = 60.dp, y = (-20).dp)
+                .blur(80.dp)
                 .background(
                     brush = Brush.radialGradient(
-                        colors = listOf(secondary.copy(alpha = 0.14f), Color.Transparent)
-                    ),
-                    shape = CircleShape
-                )
-        )
-        Box(
-            modifier = Modifier
-                .size(220.dp)
-                .align(Alignment.BottomStart)
-                .offset(x = (-50).dp, y = 40.dp)
-                .blur(72.dp)
-                .background(
-                    brush = Brush.radialGradient(
-                        colors = listOf(tertiary.copy(alpha = 0.10f), Color.Transparent)
+                        colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent)
                     ),
                     shape = CircleShape
                 )
         )
         content()
+    }
+}
+
+/**
+ * Modern Glassmorphic Frosted Glass Card for SaaS CRM styling
+ */
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f),
+    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = modifier,
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(content = content)
     }
 }
 
@@ -372,8 +407,8 @@ fun SectionCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {

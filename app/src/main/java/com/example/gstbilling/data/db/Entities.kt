@@ -62,6 +62,7 @@ data class ClientEntity(
     val isSez: Boolean,
     val creditLimit: Double,
     val openingBalance: Double,
+    val partyType: String = "customer",
     val notes: String
 )
 
@@ -86,7 +87,25 @@ data class ProductEntity(
     val expiryDate: String = "",
     val serialNo: String = "",
     val isManufactured: Boolean = false,
+    val isTaxInclusive: Boolean = false,
     val rawMaterialNotes: String = ""
+)
+
+@Entity(tableName = "raw_materials")
+data class RawMaterialEntity(
+    @PrimaryKey val id: String,
+    val finalProductId: String,
+    val finalProductName: String,
+    val rawMaterialName: String,
+    val itemCode: String,
+    val stock: Double,
+    val unit: String,
+    val purchaseDate: String,
+    val purchasePrice: Double,
+    val qtyRequiredPerUnit: Double,
+    val supplierName: String,
+    val notes: String = "",
+    val createdAt: Long
 )
 
 @Entity(tableName = "purchases")
