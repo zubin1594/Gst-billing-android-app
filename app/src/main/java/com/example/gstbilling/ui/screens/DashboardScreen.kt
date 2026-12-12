@@ -39,6 +39,7 @@ fun DashboardScreen(
     val bills by viewModel.bills.collectAsStateWithLifecycle()
     val trashedBills by viewModel.trashedBills.collectAsStateWithLifecycle()
     val profile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val perms by viewModel.currentPermissions.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("all") }
@@ -187,21 +188,26 @@ fun DashboardScreen(
                     FilterChip(
                         selected = !showTrash && statusFilter == "all",
                         onClick = { showTrash = false; statusFilter = "all" },
+                        shape = RoundedCornerShape(50),
                         label = { Text("All (${bills.size})") }
                     )
                     listOf("unpaid" to "Unpaid", "partial" to "Partial", "paid" to "Paid", "overdue" to "Overdue", "cancelled" to "Cancelled").forEach { (key, label) ->
                         FilterChip(
                             selected = !showTrash && statusFilter == key,
                             onClick = { showTrash = false; statusFilter = key },
+                            shape = RoundedCornerShape(50),
                             label = { Text(label) }
                         )
                     }
-                    FilterChip(
-                        selected = showTrash,
-                        onClick = { showTrash = !showTrash },
-                        label = { Text("Trash (${trashedBills.size})") },
-                        leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
+                    if (perms.canDeleteBills) {
+                        FilterChip(
+                            selected = showTrash,
+                            onClick = { showTrash = !showTrash },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Trash (${trashedBills.size})") },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -211,12 +217,14 @@ fun DashboardScreen(
                 ) {
                     AssistChip(
                         onClick = { selectedFy = "all" },
+                        shape = RoundedCornerShape(50),
                         label = { Text("All Years") },
                         colors = if (selectedFy == "all") AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors()
                     )
                     fyOptions.forEach { fy ->
                         AssistChip(
                             onClick = { selectedFy = fy.value },
+                            shape = RoundedCornerShape(50),
                             label = { Text(fy.label) },
                             colors = if (selectedFy == fy.value) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors()
                         )
@@ -231,8 +239,8 @@ fun DashboardScreen(
                     icon = if (showTrash) Icons.Default.DeleteOutline else Icons.Default.Description,
                     title = if (showTrash) "Trash is empty" else "No invoices found",
                     subtitle = if (showTrash) "Deleted invoices stay here until restored or purged." else "Create your first GST Tax Invoice, Quotation, or Bill of Supply.",
-                    actionLabel = if (showTrash) null else "Create Invoice",
-                    onAction = if (showTrash) null else onNewInvoice
+                    actionLabel = if (showTrash || !perms.canCreateBills) null else "Create Invoice",
+                    onAction = if (showTrash || !perms.canCreateBills) null else onNewInvoice
                 )
             }
         } else {
@@ -240,7 +248,10 @@ fun DashboardScreen(
                 InvoiceRowCard(
                     bill = bill,
                     isTrashed = showTrash,
-                    onClick = { if (!showTrash) onEditBill(bill) },
+                    canCreate = perms.canCreateBills,
+                    canEdit = perms.canEditBills,
+                    canDelete = perms.canDeleteBills,
+                    onClick = { if (!showTrash && perms.canEditBills) onEditBill(bill) },
                     onRecordPayment = { paymentDialogBill = bill },
                     onMarkPaid = { viewModel.markBillPaid(bill) },
                     onMarkUnpaid = { viewModel.markBillUnpaid(bill) },
@@ -277,6 +288,9 @@ fun DashboardScreen(
 private fun InvoiceRowCard(
     bill: BillDocument,
     isTrashed: Boolean,
+    canCreate: Boolean,
+    canEdit: Boolean,
+    canDelete: Boolean,
     onClick: () -> Unit,
     onRecordPayment: () -> Unit,
     onMarkPaid: () -> Unit,
@@ -291,19 +305,20 @@ private fun InvoiceRowCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val type = InvoiceType.fromKey(bill.invoiceType)
+    val isExport = type == InvoiceType.EXPORT_INVOICE
     val currency = bill.options.currency.ifBlank { "INR" }
     val balance = (GstEngine.amountDue(bill) - bill.paidAmount).coerceAtLeast(0.0)
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("invoice_card_${bill.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -319,13 +334,13 @@ private fun InvoiceRowCard(
                         )
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(50)
                         ) {
                             Text(
                                 text = type.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -370,6 +385,8 @@ private fun InvoiceRowCard(
                         "Balance: ${GstEngine.formatCurrency(balance, currency)}"
                     else if (bill.paidAmount > 0.0)
                         "Paid: ${GstEngine.formatCurrency(bill.paidAmount, currency)}"
+                    else if (isExport)
+                        "Export • ${bill.packingList.size} pack${if (bill.packingList.size == 1) "" else "s"}"
                     else "GST: ${GstEngine.formatCurrency(bill.totals.totalTaxAmount, currency)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (balance > 0.01 && bill.status != "cancelled") StatusOverdue else MaterialTheme.colorScheme.onSurfaceVariant
@@ -377,12 +394,14 @@ private fun InvoiceRowCard(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isTrashed) {
-                        TextButton(onClick = onRestore) { Text("Restore") }
-                        TextButton(onClick = onPurge, colors = ButtonDefaults.textButtonColors(contentColor = StatusOverdue)) {
-                            Text("Delete")
+                        if (canDelete) {
+                            TextButton(onClick = onRestore) { Text("Restore") }
+                            TextButton(onClick = onPurge, colors = ButtonDefaults.textButtonColors(contentColor = StatusOverdue)) {
+                                Text("Delete")
+                            }
                         }
                     } else {
-                        if (bill.status != "paid" && bill.status != "cancelled" && GstEngine.salesSign(bill) > 0) {
+                        if (canEdit && bill.status != "paid" && bill.status != "cancelled" && GstEngine.salesSign(bill) > 0) {
                             TextButton(onClick = onRecordPayment) { Text("Pay") }
                         }
                         IconButton(onClick = onSharePdf) {
@@ -393,9 +412,11 @@ private fun InvoiceRowCard(
                                 Icon(Icons.Default.MoreVert, contentDescription = "More actions")
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Edit Invoice") }, onClick = { menuExpanded = false; onClick() }, leadingIcon = { Icon(Icons.Default.Edit, null) })
+                                if (canEdit) {
+                                    DropdownMenuItem(text = { Text("Edit Invoice") }, onClick = { menuExpanded = false; onClick() }, leadingIcon = { Icon(Icons.Default.Edit, null) })
+                                }
                                 DropdownMenuItem(text = { Text("Share / Print PDF") }, onClick = { menuExpanded = false; onSharePdf() }, leadingIcon = { Icon(Icons.Default.Share, null) })
-                                if (bill.status != "cancelled") {
+                                if (canEdit && bill.status != "cancelled") {
                                     DropdownMenuItem(text = { Text("Record Payment") }, onClick = { menuExpanded = false; onRecordPayment() }, leadingIcon = { Icon(Icons.Default.Payments, null) })
                                     if (bill.status != "paid") {
                                         DropdownMenuItem(text = { Text("Mark Paid") }, onClick = { menuExpanded = false; onMarkPaid() }, leadingIcon = { Icon(Icons.Default.CheckCircle, null) })
@@ -403,20 +424,26 @@ private fun InvoiceRowCard(
                                         DropdownMenuItem(text = { Text("Mark Unpaid") }, onClick = { menuExpanded = false; onMarkUnpaid() }, leadingIcon = { Icon(Icons.Default.Undo, null) })
                                     }
                                 }
-                                DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menuExpanded = false; onDuplicate() }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
-                                if (type == InvoiceType.QUOTATION || type == InvoiceType.PROFORMA || type == InvoiceType.SALES_ORDER) {
-                                    DropdownMenuItem(text = { Text("Convert to Tax Invoice") }, onClick = { menuExpanded = false; onConvertToTaxInvoice() }, leadingIcon = { Icon(Icons.Default.Transform, null) })
+                                if (canCreate) {
+                                    DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menuExpanded = false; onDuplicate() }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
+                                    if (type == InvoiceType.QUOTATION || type == InvoiceType.PROFORMA || type == InvoiceType.SALES_ORDER) {
+                                        DropdownMenuItem(text = { Text("Convert to Tax Invoice") }, onClick = { menuExpanded = false; onConvertToTaxInvoice() }, leadingIcon = { Icon(Icons.Default.Transform, null) })
+                                    }
                                 }
-                                DropdownMenuItem(
-                                    text = { Text(if (bill.status == "cancelled") "Uncancel" else "Cancel Invoice") },
-                                    onClick = { menuExpanded = false; onToggleCancel() },
-                                    leadingIcon = { Icon(Icons.Default.Block, null) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Move to Trash", color = StatusOverdue) },
-                                    onClick = { menuExpanded = false; onTrash() },
-                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = StatusOverdue) }
-                                )
+                                if (canEdit) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (bill.status == "cancelled") "Uncancel" else "Cancel Invoice") },
+                                        onClick = { menuExpanded = false; onToggleCancel() },
+                                        leadingIcon = { Icon(Icons.Default.Block, null) }
+                                    )
+                                }
+                                if (canDelete) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move to Trash", color = StatusOverdue) },
+                                        onClick = { menuExpanded = false; onTrash() },
+                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = StatusOverdue) }
+                                    )
+                                }
                             }
                         }
                     }

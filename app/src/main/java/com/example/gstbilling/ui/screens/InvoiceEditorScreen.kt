@@ -59,24 +59,41 @@ fun InvoiceEditorScreen(
     var showProductPickerForLine by remember { mutableStateOf<Int?>(null) }
     var showClientPicker by remember { mutableStateOf(false) }
 
-    // Live reactive GST Totals computation
-    val liveTotals = remember(bill.items, profile, bill.clientState, bill.clientGstin, bill.clientCountry, bill.clientIsSez, bill.orderDetails.placeOfSupply, bill.options) {
+    val currentType = InvoiceType.fromKey(bill.invoiceType)
+    val isExportInvoice = currentType == InvoiceType.EXPORT_INVOICE
+    val effectiveOptions = remember(bill.options, isExportInvoice) {
+        if (isExportInvoice) {
+            bill.options.copy(
+                showGst = false,
+                taxInclusive = false,
+                reverseCharge = false,
+                isLut = false,
+                lutArn = "",
+                showCess = false,
+                showTds = false,
+                showTcs = false
+            )
+        } else {
+            bill.options
+        }
+    }
+
+    // Live reactive Totals computation (zero GST when Export Invoice)
+    val liveTotals = remember(bill.items, profile, bill.clientState, bill.clientGstin, bill.clientCountry, bill.clientIsSez, bill.orderDetails.placeOfSupply, effectiveOptions, isExportInvoice) {
+        val itemsForCalc = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
         GstEngine.computeInvoiceTotals(
-            items = bill.items,
+            items = itemsForCalc,
             profile = profile,
-            clientState = bill.clientState,
-            clientGstin = bill.clientGstin,
+            clientState = if (isExportInvoice) "" else bill.clientState,
+            clientGstin = if (isExportInvoice) "" else bill.clientGstin,
             clientCountry = bill.clientCountry,
-            clientIsSez = bill.clientIsSez,
-            placeOfSupply = bill.orderDetails.placeOfSupply,
-            options = bill.options
+            clientIsSez = if (isExportInvoice) false else bill.clientIsSez,
+            placeOfSupply = if (isExportInvoice) "" else bill.orderDetails.placeOfSupply,
+            options = effectiveOptions
         )
     }
 
-    val currentType = InvoiceType.fromKey(bill.invoiceType)
-    val isExportInvoice = currentType == InvoiceType.EXPORT_INVOICE ||
-        (bill.clientCountry.isNotBlank() && !bill.clientCountry.equals("India", ignoreCase = true))
-    val currency = bill.options.currency.ifBlank { "INR" }
+    val currency = effectiveOptions.currency.ifBlank { "INR" }
     val logoBitmap = remember(profile.logoBase64) { LogoUtils.decodeBase64ToBitmap(profile.logoBase64) }
 
     LazyColumn(
@@ -138,17 +155,20 @@ fun InvoiceEditorScreen(
                         val switchingToExport = selected == InvoiceType.EXPORT_INVOICE
                         bill = bill.copy(
                             invoiceType = selected.key,
-                            clientCountry = if (switchingToExport && bill.clientCountry.equals("India", ignoreCase = true)) "United States" else bill.clientCountry,
+                            clientGstin = if (switchingToExport) "" else bill.clientGstin,
+                            clientState = if (switchingToExport) "" else bill.clientState,
+                            clientCountry = if (switchingToExport && bill.clientCountry.equals("India", ignoreCase = true)) "" else bill.clientCountry,
+                            items = if (switchingToExport) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
                             options = bill.options.copy(
-                                showGst = selected.defaultShowGst,
-                                isLut = if (switchingToExport) true else bill.options.isLut,
-                                lutArn = if (switchingToExport && bill.options.lutArn.isBlank()) profile.lutArn else bill.options.lutArn,
+                                showGst = if (switchingToExport) false else selected.defaultShowGst,
+                                isLut = false,
+                                lutArn = if (switchingToExport) "" else bill.options.lutArn,
                                 currency = if (switchingToExport && bill.options.currency == "INR") "USD" else bill.options.currency,
                                 exchangeRate = if (switchingToExport && bill.options.exchangeRate <= 1.0) 84.0 else bill.options.exchangeRate
                             ),
                             orderDetails = if (switchingToExport) {
                                 bill.orderDetails.copy(
-                                    exportType = bill.orderDetails.exportType.ifBlank { "WOPAY" },
+                                    placeOfSupply = "",
                                     iecCode = bill.orderDetails.iecCode.ifBlank { profile.iecCode },
                                     adCode = bill.orderDetails.adCode.ifBlank { profile.adCode },
                                     swiftCode = bill.orderDetails.swiftCode.ifBlank { profile.swiftCode }
@@ -210,10 +230,10 @@ fun InvoiceEditorScreen(
             }
         }
 
-        // Client / Bill To Section
+        // Client / Bill To Section (Export Invoice excludes Indian States & Client GSTIN; manual Country entry)
         item {
             SectionCard(
-                title = "Bill To (Client)",
+                title = if (isExportInvoice) "Bill To / Consignee (Export Buyer)" else "Bill To (Client)",
                 trailing = {
                     if (clients.isNotEmpty()) {
                         TextButton(onClick = { showClientPicker = true }) {
@@ -227,104 +247,110 @@ fun InvoiceEditorScreen(
                 OutlinedTextField(
                     value = bill.clientName,
                     onValueChange = { bill = bill.copy(clientName = it) },
-                    label = { Text("Client Name *") },
+                    label = { Text(if (isExportInvoice) "Buyer / Consignee Name *" else "Client Name *") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("invoice_client_name")
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = bill.clientGstin,
-                        onValueChange = { raw ->
-                            val clean = raw.uppercase().take(15)
-                            val decoded = GstEngine.decodeGstin(clean)
-                            bill = bill.copy(
-                                clientGstin = clean,
-                                clientState = if (decoded.stateName.isNotEmpty()) decoded.stateName else bill.clientState,
-                                orderDetails = if (decoded.stateName.isNotEmpty()) bill.orderDetails.copy(placeOfSupply = decoded.stateName) else bill.orderDetails
-                            )
-                        },
-                        label = { Text("Client GSTIN") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = bill.clientPhone,
-                        onValueChange = { bill = bill.copy(clientPhone = it) },
-                        label = { Text("Phone") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DropdownSelector(
-                        label = "Place of Supply / State",
-                        selectedLabel = bill.orderDetails.placeOfSupply.ifBlank { bill.clientState.ifBlank { "Select State" } },
-                        options = GstEngine.INDIAN_STATES.map { it to it },
-                        onSelect = { st ->
-                            bill = bill.copy(
-                                clientState = st,
-                                orderDetails = bill.orderDetails.copy(placeOfSupply = st)
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+                if (isExportInvoice) {
+                    // Export Buyer: NO Client GSTIN, NO Indian States, Manual Country input
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = bill.orderDetails.countryOfDestination.ifBlank { bill.clientCountry },
+                            onValueChange = { c ->
+                                bill = bill.copy(
+                                    clientCountry = c,
+                                    orderDetails = bill.orderDetails.copy(countryOfDestination = c)
+                                )
+                            },
+                            label = { Text("Country (Enter Manually)") },
+                            placeholder = { Text("e.g. UAE, USA, UK...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).testTag("export_country_manual_input")
+                        )
+                        OutlinedTextField(
+                            value = bill.clientPhone,
+                            onValueChange = { bill = bill.copy(clientPhone = it) },
+                            label = { Text("Contact / Phone") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = bill.clientGstin,
+                            onValueChange = { raw ->
+                                val clean = raw.uppercase().take(15)
+                                val decoded = GstEngine.decodeGstin(clean)
+                                bill = bill.copy(
+                                    clientGstin = clean,
+                                    clientState = if (decoded.stateName.isNotEmpty()) decoded.stateName else bill.clientState,
+                                    orderDetails = if (decoded.stateName.isNotEmpty()) bill.orderDetails.copy(placeOfSupply = decoded.stateName) else bill.orderDetails
+                                )
+                            },
+                            label = { Text("Client GSTIN") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = bill.clientPhone,
+                            onValueChange = { bill = bill.copy(clientPhone = it) },
+                            label = { Text("Phone") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DropdownSelector(
+                            label = "Place of Supply / State",
+                            selectedLabel = bill.orderDetails.placeOfSupply.ifBlank { bill.clientState.ifBlank { "Select State" } },
+                            options = GstEngine.INDIAN_STATES.map { it to it },
+                            onSelect = { st ->
+                                bill = bill.copy(
+                                    clientState = st,
+                                    orderDetails = bill.orderDetails.copy(placeOfSupply = st)
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = bill.clientAddress,
                     onValueChange = { bill = bill.copy(clientAddress = it) },
-                    label = { Text("Billing / Consignee Address") },
-                    maxLines = 2,
+                    label = { Text(if (isExportInvoice) "Consignee Full Address" else "Billing / Consignee Address") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
-        // Export & Shipping Details (shown for Export Invoices or Foreign Buyers)
+        // Export & Shipping Details + Packing List (Zero GST)
         if (isExportInvoice) {
             item {
                 val od = bill.orderDetails
                 SectionCard(
-                    title = "Export & Customs Details",
-                    subtitle = "All fields appear on your Export Invoice PDF and GSTR-1 Table 6A export JSON."
+                    title = "Export & Shipping Details",
+                    subtitle = "Commercial export shipment info (GST is excluded on Export Invoices)."
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = bill.options.isLut || od.exportType == "WOPAY",
-                            onClick = {
-                                bill = bill.copy(
-                                    options = bill.options.copy(isLut = true),
-                                    orderDetails = od.copy(exportType = "WOPAY")
-                                )
-                            },
-                            label = { Text("LUT / Bond (0% IGST)") }
-                        )
-                        FilterChip(
-                            selected = !bill.options.isLut && od.exportType == "WPAY",
-                            onClick = {
-                                bill = bill.copy(
-                                    options = bill.options.copy(isLut = false),
-                                    orderDetails = od.copy(exportType = "WPAY")
-                                )
-                            },
-                            label = { Text("With IGST (WPAY)") }
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DropdownSelector(
-                            label = "Destination Country",
-                            selectedLabel = od.countryOfDestination.ifBlank { bill.clientCountry.ifBlank { "Select Country" } },
-                            options = GstEngine.EXPORT_COUNTRIES.map { it to it },
-                            onSelect = { c ->
-                                bill = bill.copy(
-                                    clientCountry = c,
-                                    orderDetails = od.copy(countryOfDestination = c)
-                                )
-                            },
+                        OutlinedTextField(
+                            value = od.countryOfOrigin,
+                            onValueChange = { bill = bill.copy(orderDetails = od.copy(countryOfOrigin = it)) },
+                            label = { Text("Country of Origin") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         DropdownSelector(
@@ -338,34 +364,19 @@ fun InvoiceEditorScreen(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = bill.options.lutArn,
-                            onValueChange = { bill = bill.copy(options = bill.options.copy(lutArn = it.uppercase())) },
-                            label = { Text("LUT / Bond ARN") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = od.portCode,
-                            onValueChange = { bill = bill.copy(orderDetails = od.copy(portCode = it.uppercase().take(6))) },
-                            label = { Text("Port Code (6 char)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(0.9f)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
                             value = od.shippingBillNo,
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(shippingBillNo = it.uppercase())) },
                             label = { Text("Shipping Bill No") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = od.shippingBillDate,
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(shippingBillDate = it)) },
-                            label = { Text("SB Date (YYYY-MM-DD)") },
+                            label = { Text("SB Date") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -376,6 +387,7 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(portOfLoading = it)) },
                             label = { Text("Port of Loading") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -383,57 +395,45 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(portOfDischarge = it)) },
                             label = { Text("Port of Discharge") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = od.portCode,
+                            onValueChange = { bill = bill.copy(orderDetails = od.copy(portCode = it.uppercase().take(6))) },
+                            label = { Text("Port Code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(0.85f)
+                        )
                         OutlinedTextField(
                             value = od.vesselFlightNo,
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(vesselFlightNo = it)) },
                             label = { Text("Vessel / Flight No") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1.15f)
                         )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = od.blAwbNo,
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(blAwbNo = it)) },
                             label = { Text("B/L or AWB No") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = od.containerNo,
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(containerNo = it.uppercase())) },
                             label = { Text("Container No") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = od.totalPackages,
-                            onValueChange = { bill = bill.copy(orderDetails = od.copy(totalPackages = it)) },
-                            label = { Text("Packages") },
-                            singleLine = true,
-                            modifier = Modifier.weight(0.75f)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = od.grossWeight,
-                            onValueChange = { bill = bill.copy(orderDetails = od.copy(grossWeight = it)) },
-                            label = { Text("Gross Wt") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = od.netWeight,
-                            onValueChange = { bill = bill.copy(orderDetails = od.copy(netWeight = it)) },
-                            label = { Text("Net Wt") },
-                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -444,6 +444,7 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(iecCode = it.uppercase())) },
                             label = { Text("IEC Code") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -451,6 +452,7 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(adCode = it.uppercase())) },
                             label = { Text("AD Code") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -458,6 +460,7 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(orderDetails = od.copy(swiftCode = it.uppercase())) },
                             label = { Text("SWIFT") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -465,9 +468,43 @@ fun InvoiceEditorScreen(
                     OutlinedTextField(
                         value = od.shippingMarks,
                         onValueChange = { bill = bill.copy(orderDetails = od.copy(shippingMarks = it)) },
-                        label = { Text("Shipping Marks / Packing Details") },
+                        label = { Text("Shipping Marks & Numbers") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Dedicated Packing List Card (Box / Bag Numbers + Individual Box Weights)
+            item {
+                SectionCard(
+                    title = "Packing List (Boxes / Bags & Weights)",
+                    subtitle = "Add box or bag numbers with individual net & gross weights for each package."
+                ) {
+                    com.example.gstbilling.ui.components.PackingListEditorContent(
+                        packingList = bill.packingList,
+                        onChange = { updatedBoxes ->
+                            val netSum = GstEngine.r2(updatedBoxes.sumOf { it.netWeightKg })
+                            val grossSum = GstEngine.r2(updatedBoxes.sumOf { it.grossWeightKg })
+                            bill = bill.copy(
+                                packingList = updatedBoxes,
+                                orderDetails = bill.orderDetails.copy(
+                                    totalPackages = if (updatedBoxes.isNotEmpty()) "${updatedBoxes.size} Pkg(s)" else "",
+                                    netWeight = if (netSum > 0) "${trimDouble(netSum)} kg" else "",
+                                    grossWeight = if (grossSum > 0) "${trimDouble(grossSum)} kg" else ""
+                                )
+                            )
+                        },
+                        onExportPackingPdf = {
+                            val toSave = bill.copy(options = effectiveOptions, totals = liveTotals)
+                            viewModel.saveInvoice(toSave) { saved ->
+                                runCatching {
+                                    val file = InvoicePdfGenerator.generatePackingListPdf(context, saved, profile)
+                                    InvoicePdfGenerator.shareFile(context, file, "application/pdf", "Share Packing List ${saved.invoiceNumber}")
+                                }.onFailure { viewModel.notify("Packing PDF error: ${it.message}") }
+                            }
+                        }
                     )
                 }
             }
@@ -590,7 +627,7 @@ fun InvoiceEditorScreen(
                         )
                     }
 
-                    if (bill.options.showGst) {
+                    if (!isExportInvoice && effectiveOptions.showGst) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -603,6 +640,7 @@ fun InvoiceEditorScreen(
                                 FilterChip(
                                     selected = item.taxPercent == rate,
                                     onClick = { updateLine(bill, index, item.copy(taxPercent = rate)) { bill = it } },
+                                    shape = RoundedCornerShape(50),
                                     label = { Text("${rate.toInt()}%") }
                                 )
                             }
@@ -645,53 +683,56 @@ fun InvoiceEditorScreen(
             }
         }
 
-        // GST & Tax Options
+        // GST & Tax Options (Export Invoices exclude all GST options)
         item {
-            SectionCard(title = "GST, Discount & Compliance Options") {
+            SectionCard(title = if (isExportInvoice) "Discount & Rounding Options" else "GST, Discount & Compliance Options") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = bill.options.showGst,
-                        onClick = { bill = bill.copy(options = bill.options.copy(showGst = !bill.options.showGst)) },
-                        label = { Text("Charge GST") }
-                    )
-                    FilterChip(
-                        selected = bill.options.taxInclusive,
-                        onClick = { bill = bill.copy(options = bill.options.copy(taxInclusive = !bill.options.taxInclusive)) },
-                        label = { Text("Prices Include GST") }
-                    )
-                    FilterChip(
-                        selected = bill.options.reverseCharge,
-                        onClick = { bill = bill.copy(options = bill.options.copy(reverseCharge = !bill.options.reverseCharge)) },
-                        label = { Text("Reverse Charge (RCM)") }
-                    )
-                    FilterChip(
-                        selected = bill.options.isLut,
-                        onClick = { bill = bill.copy(options = bill.options.copy(isLut = !bill.options.isLut)) },
-                        label = { Text("Export LUT (0%)") }
-                    )
+                    if (!isExportInvoice) {
+                        FilterChip(
+                            selected = bill.options.showGst,
+                            onClick = { bill = bill.copy(options = bill.options.copy(showGst = !bill.options.showGst)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Charge GST") }
+                        )
+                        FilterChip(
+                            selected = bill.options.taxInclusive,
+                            onClick = { bill = bill.copy(options = bill.options.copy(taxInclusive = !bill.options.taxInclusive)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Prices Include GST") }
+                        )
+                        FilterChip(
+                            selected = bill.options.reverseCharge,
+                            onClick = { bill = bill.copy(options = bill.options.copy(reverseCharge = !bill.options.reverseCharge)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Reverse Charge (RCM)") }
+                        )
+                        FilterChip(
+                            selected = bill.options.showTds,
+                            onClick = { bill = bill.copy(options = bill.options.copy(showTds = !bill.options.showTds)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("TDS") }
+                        )
+                        FilterChip(
+                            selected = bill.options.showTcs,
+                            onClick = { bill = bill.copy(options = bill.options.copy(showTcs = !bill.options.showTcs)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("TCS") }
+                        )
+                    }
                     FilterChip(
                         selected = bill.options.showRoundOff,
                         onClick = { bill = bill.copy(options = bill.options.copy(showRoundOff = !bill.options.showRoundOff)) },
+                        shape = RoundedCornerShape(50),
                         label = { Text("Round Off") }
-                    )
-                    FilterChip(
-                        selected = bill.options.showTds,
-                        onClick = { bill = bill.copy(options = bill.options.copy(showTds = !bill.options.showTds)) },
-                        label = { Text("TDS") }
-                    )
-                    FilterChip(
-                        selected = bill.options.showTcs,
-                        onClick = { bill = bill.copy(options = bill.options.copy(showTcs = !bill.options.showTcs)) },
-                        label = { Text("TCS") }
                     )
                 }
 
-                if (bill.options.showTds) {
+                if (!isExportInvoice && bill.options.showTds) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -699,6 +740,7 @@ fun InvoiceEditorScreen(
                             onValueChange = { bill = bill.copy(options = bill.options.copy(tdsSection = it)) },
                             label = { Text("TDS Section") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -707,6 +749,7 @@ fun InvoiceEditorScreen(
                             label = { Text("TDS %") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -720,13 +763,17 @@ fun InvoiceEditorScreen(
                         label = { Text("Whole-Bill Discount") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
-                        selected = bill.options.invoiceDiscountBeforeGst,
-                        onClick = { bill = bill.copy(options = bill.options.copy(invoiceDiscountBeforeGst = !bill.options.invoiceDiscountBeforeGst)) },
-                        label = { Text(if (bill.options.invoiceDiscountBeforeGst) "Before GST" else "After GST") }
-                    )
+                    if (!isExportInvoice) {
+                        FilterChip(
+                            selected = bill.options.invoiceDiscountBeforeGst,
+                            onClick = { bill = bill.copy(options = bill.options.copy(invoiceDiscountBeforeGst = !bill.options.invoiceDiscountBeforeGst)) },
+                            shape = RoundedCornerShape(50),
+                            label = { Text(if (bill.options.invoiceDiscountBeforeGst) "Before GST" else "After GST") }
+                        )
+                    }
                 }
             }
         }
@@ -734,17 +781,17 @@ fun InvoiceEditorScreen(
         // Live Totals Breakdown Card
         item {
             Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Tax Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isExportInvoice) "Export Summary" else "Tax Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
                             when {
-                                !bill.options.showGst -> "No GST"
-                                liveTotals.lutZeroRated -> "Zero-Rated LUT"
+                                isExportInvoice -> "Export • No GST"
+                                !effectiveOptions.showGst -> "No GST"
                                 liveTotals.isInterstate -> "Inter-State (IGST)"
                                 liveTotals.isIntraUt -> "Intra-UT (CGST + UTGST)"
                                 else -> "Intra-State (CGST + SGST)"
@@ -756,13 +803,15 @@ fun InvoiceEditorScreen(
                     HorizontalDivider()
                     SummaryLine("Subtotal", GstEngine.formatCurrency(liveTotals.subtotal, currency))
                     if (liveTotals.totalDiscount > 0) SummaryLine("Discount", "-${GstEngine.formatCurrency(liveTotals.totalDiscount, currency)}")
-                    SummaryLine("Taxable Value", GstEngine.formatCurrency(liveTotals.taxableAmount, currency))
-                    if (liveTotals.cgst > 0) SummaryLine("CGST", GstEngine.formatCurrency(liveTotals.cgst, currency))
-                    if (liveTotals.sgst > 0) SummaryLine("SGST", GstEngine.formatCurrency(liveTotals.sgst, currency))
-                    if (liveTotals.utgst > 0) SummaryLine("UTGST", GstEngine.formatCurrency(liveTotals.utgst, currency))
-                    if (liveTotals.igst > 0) SummaryLine("IGST", GstEngine.formatCurrency(liveTotals.igst, currency))
-                    if (liveTotals.cess > 0) SummaryLine("Cess", GstEngine.formatCurrency(liveTotals.cess, currency))
-                    if (liveTotals.tcsAmount > 0) SummaryLine("TCS", GstEngine.formatCurrency(liveTotals.tcsAmount, currency))
+                    if (!isExportInvoice) {
+                        SummaryLine("Taxable Value", GstEngine.formatCurrency(liveTotals.taxableAmount, currency))
+                        if (liveTotals.cgst > 0) SummaryLine("CGST", GstEngine.formatCurrency(liveTotals.cgst, currency))
+                        if (liveTotals.sgst > 0) SummaryLine("SGST", GstEngine.formatCurrency(liveTotals.sgst, currency))
+                        if (liveTotals.utgst > 0) SummaryLine("UTGST", GstEngine.formatCurrency(liveTotals.utgst, currency))
+                        if (liveTotals.igst > 0) SummaryLine("IGST", GstEngine.formatCurrency(liveTotals.igst, currency))
+                        if (liveTotals.cess > 0) SummaryLine("Cess", GstEngine.formatCurrency(liveTotals.cess, currency))
+                        if (liveTotals.tcsAmount > 0) SummaryLine("TCS", GstEngine.formatCurrency(liveTotals.tcsAmount, currency))
+                    }
                     if (liveTotals.invoiceDiscountAmount > 0) SummaryLine("Bill Discount", "-${GstEngine.formatCurrency(liveTotals.invoiceDiscountAmount, currency)}")
                     if (liveTotals.roundOff != 0.0) SummaryLine("Round Off", GstEngine.formatCurrency(liveTotals.roundOff, currency))
                     HorizontalDivider()
@@ -775,14 +824,14 @@ fun InvoiceEditorScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    if (currency != "INR" && bill.options.exchangeRate > 0) {
+                    if (currency != "INR" && effectiveOptions.exchangeRate > 0) {
                         SummaryLine(
-                            "INR Equivalent (@ ${trimDouble(bill.options.exchangeRate)})",
-                            GstEngine.formatCurrency(GstEngine.r2(liveTotals.total * bill.options.exchangeRate), "INR"),
+                            "INR Equivalent (@ ${trimDouble(effectiveOptions.exchangeRate)})",
+                            GstEngine.formatCurrency(GstEngine.r2(liveTotals.total * effectiveOptions.exchangeRate), "INR"),
                             bold = true
                         )
                     }
-                    if (liveTotals.tdsAmount > 0) {
+                    if (!isExportInvoice && liveTotals.tdsAmount > 0) {
                         SummaryLine("Less TDS (${bill.options.tdsSection})", "-${GstEngine.formatCurrency(liveTotals.tdsAmount, currency)}")
                         SummaryLine("Net Receivable", GstEngine.formatCurrency(liveTotals.netReceivable, currency), bold = true)
                     }
@@ -793,8 +842,10 @@ fun InvoiceEditorScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-                    liveTotals.warnings.forEach { warn ->
-                        Text(warn, style = MaterialTheme.typography.bodySmall, color = StatusOverdue)
+                    if (!isExportInvoice) {
+                        liveTotals.warnings.forEach { warn ->
+                            Text(warn, style = MaterialTheme.typography.bodySmall, color = StatusOverdue)
+                        }
                     }
                 }
             }
@@ -826,9 +877,15 @@ fun InvoiceEditorScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
-                        val toSave = bill.copy(totals = liveTotals)
+                        val cleanedItems = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
+                        val toSave = bill.copy(
+                            items = cleanedItems,
+                            options = effectiveOptions,
+                            totals = liveTotals
+                        )
                         viewModel.saveInvoice(toSave) { onDone() }
                     },
+                    shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp)
@@ -840,7 +897,12 @@ fun InvoiceEditorScreen(
                 }
                 FilledTonalButton(
                     onClick = {
-                        val toSave = bill.copy(totals = liveTotals)
+                        val cleanedItems = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
+                        val toSave = bill.copy(
+                            items = cleanedItems,
+                            options = effectiveOptions,
+                            totals = liveTotals
+                        )
                         viewModel.saveInvoice(toSave) { saved ->
                             runCatching {
                                 val file = InvoicePdfGenerator.generateInvoicePdf(context, saved, profile)
@@ -848,6 +910,7 @@ fun InvoiceEditorScreen(
                             }.onFailure { viewModel.notify("PDF error: ${it.message}") }
                         }
                     },
+                    shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp)
@@ -864,28 +927,40 @@ fun InvoiceEditorScreen(
     if (showClientPicker) {
         AlertDialog(
             onDismissRequest = { showClientPicker = false },
-            title = { Text("Select Client") },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(if (isExportInvoice) "Select Overseas Buyer" else "Select Client") },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                     itemsIndexed(clients) { _, c ->
                         ListItem(
                             headlineContent = { Text(c.name, fontWeight = FontWeight.Medium) },
                             supportingContent = {
-                                Text(listOf(c.gstin, c.state, c.phone).filter { it.isNotBlank() }.joinToString(" • "))
+                                val info = if (isExportInvoice) {
+                                    listOf(c.country.takeIf { !it.equals("India", true) }.orEmpty(), c.phone).filter { it.isNotBlank() }.joinToString(" • ")
+                                } else {
+                                    listOf(c.gstin, c.state, c.phone).filter { it.isNotBlank() }.joinToString(" • ")
+                                }
+                                Text(info)
                             },
                             modifier = Modifier.fillMaxWidth(),
                             trailingContent = {
                                 TextButton(onClick = {
+                                    val countryVal = if (isExportInvoice) {
+                                        if (c.country.equals("India", true)) "" else c.country
+                                    } else c.country.ifBlank { "India" }
                                     bill = bill.copy(
                                         clientId = c.id,
                                         clientName = c.name,
-                                        clientGstin = c.gstin,
-                                        clientState = c.state,
-                                        clientCountry = c.country.ifBlank { "India" },
+                                        clientGstin = if (isExportInvoice) "" else c.gstin,
+                                        clientState = if (isExportInvoice) "" else c.state,
+                                        clientCountry = countryVal,
                                         clientAddress = c.address,
                                         clientPhone = c.phone,
-                                        clientIsSez = c.isSez,
-                                        orderDetails = bill.orderDetails.copy(placeOfSupply = c.state)
+                                        clientIsSez = if (isExportInvoice) false else c.isSez,
+                                        orderDetails = bill.orderDetails.copy(
+                                            placeOfSupply = if (isExportInvoice) "" else c.state,
+                                            countryOfDestination = if (isExportInvoice) countryVal else bill.orderDetails.countryOfDestination
+                                        )
                                     )
                                     showClientPicker = false
                                 }) { Text("Pick") }

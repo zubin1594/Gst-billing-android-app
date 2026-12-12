@@ -20,7 +20,7 @@ enum class InvoiceType(
     COMPOSITION("composition", "Composition (Bill of Supply)", "COMP", "BILL OF SUPPLY", false, true, -1),
     CREDIT_NOTE("credit-note", "Credit Note", "CN", "CREDIT NOTE", true, false, 1),
     DELIVERY_CHALLAN("delivery-challan", "Delivery Challan", "DC", "DELIVERY CHALLAN", false, false, -1),
-    EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", true, true, -1);
+    EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", false, true, -1);
 
     companion object {
         fun fromKey(key: String?): InvoiceType =
@@ -252,6 +252,7 @@ data class BillDocument(
     val clientPhone: String = "",
     val clientIsSez: Boolean = false,
     val items: List<InvoiceLineItem> = emptyList(),
+    val packingList: List<PackingBoxItem> = emptyList(),
     val options: InvoiceOptions = InvoiceOptions(),
     val orderDetails: InvoiceOrderDetails = InvoiceOrderDetails(),
     val totals: InvoiceTotals = InvoiceTotals(),
@@ -409,9 +410,101 @@ data class StockAlertSettings(
 )
 
 @Serializable
+data class PackingBoxItem(
+    val id: String = "",
+    val boxNumber: String = "",          // e.g. "Box 1", "Bag 1-5", "Carton #01"
+    val packageType: String = "Box",     // Box | Bag | Carton | Pallet | Crate | Drum
+    val itemDescription: String = "",
+    val quantity: Double = 1.0,
+    val unit: String = "Pcs",
+    val netWeightKg: Double = 0.0,
+    val grossWeightKg: Double = 0.0,
+    val dimensions: String = ""          // optional L x W x H cm
+)
+
+@Serializable
+enum class UserRole(val label: String) {
+    ADMIN("Admin"),
+    USER("Staff User")
+}
+
+@Serializable
+data class UserPermissions(
+    val canCreateBills: Boolean = true,
+    val canEditBills: Boolean = true,
+    val canDeleteBills: Boolean = false,
+    val canViewExportInvoices: Boolean = true,
+    val canManageClientsProducts: Boolean = true,
+    val canManagePurchasesExpenses: Boolean = true,
+    val canViewCashAndBank: Boolean = false,
+    val canViewProfitAndLoss: Boolean = false,
+    val canViewGstAndReports: Boolean = true,
+    val canManageSettings: Boolean = false
+) {
+    companion object {
+        fun fullAdmin() = UserPermissions(
+            canCreateBills = true,
+            canEditBills = true,
+            canDeleteBills = true,
+            canViewExportInvoices = true,
+            canManageClientsProducts = true,
+            canManagePurchasesExpenses = true,
+            canViewCashAndBank = true,
+            canViewProfitAndLoss = true,
+            canViewGstAndReports = true,
+            canManageSettings = true
+        )
+
+        fun defaultStaff() = UserPermissions(
+            canCreateBills = true,
+            canEditBills = true,
+            canDeleteBills = false,
+            canViewExportInvoices = true,
+            canManageClientsProducts = true,
+            canManagePurchasesExpenses = true,
+            canViewCashAndBank = false,
+            canViewProfitAndLoss = false,
+            canViewGstAndReports = true,
+            canManageSettings = false
+        )
+    }
+}
+
+@Serializable
+data class AppUser(
+    val id: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val passwordHash: String = "",
+    val passwordSalt: String = "",
+    val role: UserRole = UserRole.USER,
+    val permissions: UserPermissions = UserPermissions.defaultStaff(),
+    val active: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val effectivePermissions: UserPermissions
+        get() = if (role == UserRole.ADMIN) UserPermissions.fullAdmin() else permissions
+}
+
+@Serializable
+data class CloudSyncSettings(
+    val enabled: Boolean = false,
+    val serverUrl: String = "",
+    val workspaceId: String = "default-workspace",
+    val apiKey: String = "",
+    val autoSyncOnChanges: Boolean = true,
+    val lastSyncedAt: Long = 0L,
+    val lastSyncedRevision: Long = 0L,
+    val lastSyncMessage: String = ""
+)
+
+@Serializable
 data class BackupBundle(
-    val version: String = "1.10.88-android",
+    val version: String = "2.0.0-crm-android",
+    val revision: Long = 0L,
     val exportedAt: Long = System.currentTimeMillis(),
+    val lastModifiedBy: String = "",
     val profiles: List<BusinessProfile> = emptyList(),
     val bills: List<BillDocument> = emptyList(),
     val clients: List<ClientRecord> = emptyList(),
@@ -421,6 +514,9 @@ data class BackupBundle(
     val receipts: List<ReceiptRecord> = emptyList(),
     val cashEntries: List<CashBookEntry> = emptyList(),
     val recurring: List<RecurringTemplate> = emptyList(),
+    val users: List<AppUser> = emptyList(),
+    val deletedIds: Map<String, Long> = emptyMap(),
     val numberSettings: InvoiceNumberSettings = InvoiceNumberSettings(),
     val stockAlertSettings: StockAlertSettings = StockAlertSettings()
 )
+

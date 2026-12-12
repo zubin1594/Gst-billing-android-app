@@ -171,3 +171,18 @@ data class AppMetaEntity(
     @PrimaryKey val key: String,
     val value: String
 )
+
+@Entity(tableName = "app_users")
+data class UserEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val username: String,
+    val passwordHash: String,
+    val passwordSalt: String,
+    val role: String,
+    val permissionsJson: String,
+    val active: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+

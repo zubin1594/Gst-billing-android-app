@@ -3,12 +3,26 @@ package com.example.gstbilling.data.repository
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.gstbilling.data.db.*
 import com.example.gstbilling.domain.*
+import com.example.gstbilling.utils.CloudSyncManager
+import com.example.gstbilling.utils.CloudSyncOutcome
+import com.example.gstbilling.utils.CloudSyncStatus
+import com.example.gstbilling.utils.PasswordUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
@@ -29,15 +43,51 @@ class BillingRepository(
     }
 
     private val counterMutex = Mutex()
+    private val syncMutex = Mutex()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var autoSyncJob: Job? = null
 
     private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
+    private val KEY_LOGGED_IN_USER_ID = stringPreferencesKey("logged_in_user_id")
+    private val KEY_CLOUD_SYNC_SETTINGS = stringPreferencesKey("cloud_sync_settings_json")
+
+    private val _syncStatus = MutableStateFlow(CloudSyncStatus())
+    val syncStatusFlow: StateFlow<CloudSyncStatus> = _syncStatus.asStateFlow()
 
     val darkModeFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[KEY_DARK_MODE] ?: false
     }
 
+    val loggedInUserIdFlow: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[KEY_LOGGED_IN_USER_ID]?.takeIf { it.isNotBlank() }
+    }
+
+    val cloudSyncSettingsFlow: Flow<CloudSyncSettings> = context.dataStore.data.map { prefs ->
+        val raw = prefs[KEY_CLOUD_SYNC_SETTINGS]
+        if (raw.isNullOrBlank()) CloudSyncSettings()
+        else runCatching { json.decodeFromString<CloudSyncSettings>(raw) }.getOrDefault(CloudSyncSettings())
+    }
+
     suspend fun setDarkMode(enabled: Boolean) {
         context.dataStore.edit { it[KEY_DARK_MODE] = enabled }
+    }
+
+    suspend fun setLoggedInUserId(userId: String?) {
+        context.dataStore.edit { prefs ->
+            if (userId.isNullOrBlank()) prefs.remove(KEY_LOGGED_IN_USER_ID)
+            else prefs[KEY_LOGGED_IN_USER_ID] = userId
+        }
+    }
+
+    suspend fun saveCloudSyncSettings(settings: CloudSyncSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_CLOUD_SYNC_SETTINGS] = json.encodeToString(settings)
+        }
+        _syncStatus.value = _syncStatus.value.copy(
+            message = if (settings.enabled) "Ready to sync" else "Cloud sync disabled",
+            lastSyncedAt = settings.lastSyncedAt,
+            revision = settings.lastSyncedRevision
+        )
     }
 
     // ---- Reactive Flows ----
@@ -48,6 +98,10 @@ class BillingRepository(
 
     val activeProfileFlow: Flow<BusinessProfile> = profilesFlow.map { list ->
         list.firstOrNull { it.isActive } ?: list.first()
+    }
+
+    val usersFlow: Flow<List<AppUser>> = dao.observeUsers().map { list ->
+        list.map { it.toDomain(json) }
     }
 
     val billsFlow: Flow<List<BillDocument>> = dao.observeInvoices().map { list ->
@@ -102,12 +156,149 @@ class BillingRepository(
         else runCatching { json.decodeFromString<StockAlertSettings>(raw) }.getOrDefault(StockAlertSettings())
     }
 
-    // ---- Ensure default business profile exists ----
+    // ---- Initialization: Default Business Profile & Default Admin User ----
     suspend fun ensureInitialized() {
-        val existing = dao.getAllProfiles()
-        if (existing.isEmpty()) {
+        val existingProfiles = dao.getAllProfiles()
+        if (existingProfiles.isEmpty()) {
             dao.upsertProfile(BusinessProfile(id = "default", isActive = true).toEntity())
         }
+        val existingUsers = dao.getAllUsers()
+        if (existingUsers.isEmpty()) {
+            val defaultAdmin = AppUser(
+                id = DEFAULT_ADMIN_ID,
+                displayName = "Owner (Admin)",
+                username = "admin",
+                passwordHash = "",
+                passwordSalt = "",
+                role = UserRole.ADMIN,
+                permissions = UserPermissions.fullAdmin(),
+                active = true
+            )
+            dao.upsertUser(defaultAdmin.toEntity(json))
+            setLoggedInUserId(defaultAdmin.id)
+        } else {
+            val currentId = loggedInUserIdFlow.first()
+            val users = existingUsers.map { it.toDomain(json) }
+            val anyPasswordSet = users.any { it.passwordHash.isNotBlank() }
+            if (currentId == null && !anyPasswordSet) {
+                val admin = users.firstOrNull { it.role == UserRole.ADMIN && it.active } ?: users.first()
+                setLoggedInUserId(admin.id)
+            }
+        }
+        val syncCfg = cloudSyncSettingsFlow.first()
+        if (syncCfg.enabled) {
+            _syncStatus.value = CloudSyncStatus(
+                isSyncing = false,
+                lastSuccess = if (syncCfg.lastSyncedAt > 0L) true else null,
+                message = syncCfg.lastSyncMessage.ifBlank { "Cloud sync enabled" },
+                lastSyncedAt = syncCfg.lastSyncedAt,
+                revision = syncCfg.lastSyncedRevision
+            )
+            // Pull remote updates on startup
+            repoScope.launch { syncWithCloud(pushLocal = false) }
+        }
+    }
+
+    // ---- Users, Admins & Authentication ----
+    suspend fun authenticateUser(username: String, plainPassword: String): Result<AppUser> {
+        val normalized = username.trim().lowercase()
+        val users = dao.getAllUsers().map { it.toDomain(json) }
+        val user = users.firstOrNull { it.username.trim().lowercase() == normalized }
+            ?: return Result.failure(IllegalArgumentException("User not found"))
+        if (!user.active) {
+            return Result.failure(IllegalStateException("This user account is disabled by Admin"))
+        }
+        if (user.passwordHash.isBlank()) {
+            // Password not configured yet on this account
+            setLoggedInUserId(user.id)
+            return Result.success(user)
+        }
+        if (!PasswordUtils.verifyPassword(plainPassword, user.passwordHash, user.passwordSalt)) {
+            return Result.failure(IllegalArgumentException("Incorrect password"))
+        }
+        setLoggedInUserId(user.id)
+        return Result.success(user)
+    }
+
+    suspend fun saveUser(user: AppUser, newPlainPassword: String? = null): Result<AppUser> {
+        val cleanUsername = user.username.trim().lowercase()
+        if (cleanUsername.length < 3) {
+            return Result.failure(IllegalArgumentException("Username must be at least 3 characters"))
+        }
+        val allUsers = dao.getAllUsers().map { it.toDomain(json) }
+        val id = user.id.ifBlank { "usr_${UUID.randomUUID().toString().take(8)}" }
+        val duplicate = allUsers.any { it.id != id && it.username.trim().lowercase() == cleanUsername }
+        if (duplicate) {
+            return Result.failure(IllegalArgumentException("Username '$cleanUsername' already exists"))
+        }
+        val existing = allUsers.firstOrNull { it.id == id }
+        val (hash, salt) = if (!newPlainPassword.isNullOrBlank()) {
+            val hashed = PasswordUtils.hashPassword(newPlainPassword)
+            hashed.hashBase64 to hashed.saltBase64
+        } else {
+            (existing?.passwordHash ?: user.passwordHash) to (existing?.passwordSalt ?: user.passwordSalt)
+        }
+        // Ensure at least one active admin remains
+        if (existing?.role == UserRole.ADMIN && (user.role != UserRole.ADMIN || !user.active)) {
+            val otherActiveAdmins = allUsers.count { it.id != id && it.role == UserRole.ADMIN && it.active }
+            if (otherActiveAdmins == 0) {
+                return Result.failure(IllegalStateException("At least one active Admin must remain"))
+            }
+        }
+        val now = System.currentTimeMillis()
+        val finalUser = user.copy(
+            id = id,
+            username = cleanUsername,
+            displayName = user.displayName.trim().ifBlank { cleanUsername },
+            passwordHash = hash,
+            passwordSalt = salt,
+            permissions = if (user.role == UserRole.ADMIN) UserPermissions.fullAdmin() else user.permissions,
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now
+        )
+        dao.upsertUser(finalUser.toEntity(json))
+        clearTombstone("user", id)
+        scheduleAutoSync()
+        return Result.success(finalUser)
+    }
+
+    suspend fun deleteUser(userId: String): Result<Unit> {
+        val allUsers = dao.getAllUsers().map { it.toDomain(json) }
+        val target = allUsers.firstOrNull { it.id == userId }
+            ?: return Result.failure(IllegalArgumentException("User not found"))
+        if (target.role == UserRole.ADMIN) {
+            val remainingAdmins = allUsers.count { it.id != userId && it.role == UserRole.ADMIN && it.active }
+            if (remainingAdmins == 0) {
+                return Result.failure(IllegalStateException("Cannot delete the last active Admin"))
+            }
+        }
+        dao.deleteUser(userId)
+        recordTombstone("user", userId)
+        scheduleAutoSync()
+        return Result.success(Unit)
+    }
+
+    // ---- Deletion Tombstones for Clean Multi-Device Cloud Sync ----
+    private suspend fun getDeletedIdsMap(): MutableMap<String, Long> {
+        val raw = dao.getMeta(META_DELETED_IDS) ?: return mutableMapOf()
+        return runCatching { json.decodeFromString<Map<String, Long>>(raw).toMutableMap() }.getOrDefault(mutableMapOf())
+    }
+
+    private suspend fun recordTombstone(prefix: String, id: String) {
+        val map = getDeletedIdsMap()
+        map["$prefix:$id"] = System.currentTimeMillis()
+        dao.putMeta(AppMetaEntity(META_DELETED_IDS, json.encodeToString(map)))
+    }
+
+    private suspend fun clearTombstone(prefix: String, id: String) {
+        val map = getDeletedIdsMap()
+        if (map.remove("$prefix:$id") != null) {
+            dao.putMeta(AppMetaEntity(META_DELETED_IDS, json.encodeToString(map)))
+        }
+    }
+
+    private suspend fun saveDeletedIdsMap(map: Map<String, Long>) {
+        dao.putMeta(AppMetaEntity(META_DELETED_IDS, json.encodeToString(map)))
     }
 
     // ---- Profiles ----
@@ -118,6 +309,8 @@ class BillingRepository(
         if (saved.isActive) {
             dao.setActiveProfile(saved.id)
         }
+        clearTombstone("profile", id)
+        scheduleAutoSync()
         return saved
     }
 
@@ -129,10 +322,12 @@ class BillingRepository(
         val all = dao.getAllProfiles()
         if (all.size <= 1) return
         dao.deleteProfile(profileId)
+        recordTombstone("profile", profileId)
         val remaining = dao.getAllProfiles()
         if (remaining.none { it.isActive } && remaining.isNotEmpty()) {
             dao.setActiveProfile(remaining.first().id)
         }
+        scheduleAutoSync()
     }
 
     // ---- Atomic Document Numbering ----
@@ -167,10 +362,12 @@ class BillingRepository(
 
     suspend fun saveNumberSettings(settings: InvoiceNumberSettings) {
         dao.putMeta(AppMetaEntity(META_NUMBER_SETTINGS, json.encodeToString(settings)))
+        scheduleAutoSync()
     }
 
     suspend fun saveStockAlertSettings(settings: StockAlertSettings) {
         dao.putMeta(AppMetaEntity(META_STOCK_ALERTS, json.encodeToString(settings)))
+        scheduleAutoSync()
     }
 
     // ---- Invoices / Bills with Automatic Stock Sync ----
@@ -204,6 +401,8 @@ class BillingRepository(
             updatedAt = now
         )
         dao.upsertInvoice(finalDoc.toEntity(json.encodeToString(finalDoc)))
+        clearTombstone("bill", id)
+        scheduleAutoSync()
         return finalDoc
     }
 
@@ -281,27 +480,30 @@ class BillingRepository(
     }
 
     suspend fun trashBill(bill: BillDocument) {
-        // Restore stock when moving to trash
         if (bill.stockApplied.isNotEmpty()) {
             val restoreDelta = bill.stockApplied.mapValues { -it.value }
             applyStockDelta(restoreDelta)
         }
-        val trashed = bill.copy(trashedAt = System.currentTimeMillis())
+        val trashed = bill.copy(trashedAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
         dao.upsertInvoice(trashed.toEntity(json.encodeToString(trashed)))
+        scheduleAutoSync()
     }
 
     suspend fun restoreBillFromTrash(bill: BillDocument) {
-        val restored = bill.copy(trashedAt = null)
+        val restored = bill.copy(trashedAt = null, updatedAt = System.currentTimeMillis())
         val nextStock = GstEngine.stockEffect(restored.items, restored.invoiceType, restored.status)
         if (nextStock.isNotEmpty()) {
             applyStockDelta(nextStock)
         }
         val finalDoc = restored.copy(stockApplied = nextStock)
         dao.upsertInvoice(finalDoc.toEntity(json.encodeToString(finalDoc)))
+        scheduleAutoSync()
     }
 
     suspend fun purgeBill(billId: String) {
         dao.purgeInvoice(billId)
+        recordTombstone("bill", billId)
+        scheduleAutoSync()
     }
 
     private suspend fun applyStockDelta(delta: Map<String, Double>) {
@@ -319,10 +521,16 @@ class BillingRepository(
         val id = client.id.ifBlank { "cli_${UUID.randomUUID().toString().take(8)}" }
         val saved = client.copy(id = id)
         dao.upsertClient(saved.toEntity())
+        clearTombstone("client", id)
+        scheduleAutoSync()
         return saved
     }
 
-    suspend fun deleteClient(id: String) = dao.deleteClient(id)
+    suspend fun deleteClient(id: String) {
+        dao.deleteClient(id)
+        recordTombstone("client", id)
+        scheduleAutoSync()
+    }
 
     // ---- Products ----
     suspend fun saveProduct(product: ProductRecord): ProductRecord {
@@ -332,6 +540,8 @@ class BillingRepository(
             stock = if (product.kind == "service") null else product.stock
         )
         dao.upsertProduct(saved.toEntity())
+        clearTombstone("product", id)
+        scheduleAutoSync()
         return saved
     }
 
@@ -340,9 +550,14 @@ class BillingRepository(
         if (prod.kind == "service") return
         val current = prod.stock ?: 0.0
         dao.upsertProduct(prod.copy(stock = GstEngine.r2(current + deltaQty)))
+        scheduleAutoSync()
     }
 
-    suspend fun deleteProduct(id: String) = dao.deleteProduct(id)
+    suspend fun deleteProduct(id: String) {
+        dao.deleteProduct(id)
+        recordTombstone("product", id)
+        scheduleAutoSync()
+    }
 
     // ---- Purchases (with automatic stock sync for linked products) ----
     suspend fun savePurchase(purchase: PurchaseRecord): PurchaseRecord {
@@ -362,6 +577,8 @@ class BillingRepository(
 
         val saved = purchase.copy(id = id, stockApplied = nextStock)
         dao.upsertPurchase(saved.toEntity(json.encodeToString(saved)))
+        clearTombstone("purchase", id)
+        scheduleAutoSync()
         return saved
     }
 
@@ -373,6 +590,8 @@ class BillingRepository(
             applyStockDelta(existing.stockApplied.mapValues { -it.value })
         }
         dao.deletePurchase(id)
+        recordTombstone("purchase", id)
+        scheduleAutoSync()
     }
 
     // ---- Expenses ----
@@ -380,10 +599,16 @@ class BillingRepository(
         val id = expense.id.ifBlank { "exp_${UUID.randomUUID().toString().take(8)}" }
         val saved = expense.copy(id = id)
         dao.upsertExpense(saved.toEntity())
+        clearTombstone("expense", id)
+        scheduleAutoSync()
         return saved
     }
 
-    suspend fun deleteExpense(id: String) = dao.deleteExpense(id)
+    suspend fun deleteExpense(id: String) {
+        dao.deleteExpense(id)
+        recordTombstone("expense", id)
+        scheduleAutoSync()
+    }
 
     // ---- Receipts ----
     suspend fun saveReceipt(receipt: ReceiptRecord): ReceiptRecord {
@@ -393,30 +618,48 @@ class BillingRepository(
         }
         val saved = receipt.copy(id = id, receiptNo = rcpNo)
         dao.upsertReceipt(saved.toEntity())
+        clearTombstone("receipt", id)
+        scheduleAutoSync()
         return saved
     }
 
-    suspend fun deleteReceipt(id: String) = dao.deleteReceipt(id)
+    suspend fun deleteReceipt(id: String) {
+        dao.deleteReceipt(id)
+        recordTombstone("receipt", id)
+        scheduleAutoSync()
+    }
 
     // ---- Cash Book ----
     suspend fun saveCashEntry(entry: CashBookEntry): CashBookEntry {
         val id = entry.id.ifBlank { "cash_${UUID.randomUUID().toString().take(8)}" }
         val saved = entry.copy(id = id, source = "manual", readOnly = false)
         dao.upsertCashEntry(saved.toEntity())
+        clearTombstone("cash", id)
+        scheduleAutoSync()
         return saved
     }
 
-    suspend fun deleteCashEntry(id: String) = dao.deleteCashEntry(id)
+    suspend fun deleteCashEntry(id: String) {
+        dao.deleteCashEntry(id)
+        recordTombstone("cash", id)
+        scheduleAutoSync()
+    }
 
     // ---- Recurring Templates ----
     suspend fun saveRecurring(template: RecurringTemplate): RecurringTemplate {
         val id = template.id.ifBlank { "rec_${UUID.randomUUID().toString().take(8)}" }
         val saved = template.copy(id = id)
         dao.upsertRecurring(saved.toEntity(json.encodeToString(saved)))
+        clearTombstone("recurring", id)
+        scheduleAutoSync()
         return saved
     }
 
-    suspend fun deleteRecurring(id: String) = dao.deleteRecurring(id)
+    suspend fun deleteRecurring(id: String) {
+        dao.deleteRecurring(id)
+        recordTombstone("recurring", id)
+        scheduleAutoSync()
+    }
 
     suspend fun generateFromRecurring(template: RecurringTemplate, profile: BusinessProfile): BillDocument {
         val today = GstEngine.localToday()
@@ -450,7 +693,6 @@ class BillingRepository(
         )
         val saved = saveBill(bill, isNew = true)
 
-        // Advance nextDate
         val baseDate = GstEngine.parseDateOrNull(template.nextDate) ?: LocalDate.now()
         val interval = template.interval.coerceAtLeast(1).toLong()
         val nextDate = when (template.frequency) {
@@ -463,9 +705,26 @@ class BillingRepository(
         return saved
     }
 
-    // ---- Full JSON Backup Export & Restore ----
-    suspend fun exportBackupJson(): String {
-        val bundle = BackupBundle(
+    // ---- Cloud Sync Engine (Pull + Tombstone Merge + Push) ----
+    private fun scheduleAutoSync() {
+        autoSyncJob?.cancel()
+        autoSyncJob = repoScope.launch {
+            delay(1_200L)
+            val cfg = cloudSyncSettingsFlow.first()
+            if (cfg.enabled && cfg.autoSyncOnChanges) {
+                syncWithCloud(pushLocal = true)
+            }
+        }
+    }
+
+    suspend fun buildSnapshotBundle(): BackupBundle {
+        val cfg = cloudSyncSettingsFlow.first()
+        val activeUserId = loggedInUserIdFlow.first()
+        val activeUsername = activeUserId?.let { dao.getUserById(it)?.username }.orEmpty()
+        return BackupBundle(
+            revision = cfg.lastSyncedRevision,
+            exportedAt = System.currentTimeMillis(),
+            lastModifiedBy = activeUsername,
             profiles = dao.getAllProfiles().map { it.toDomain() },
             bills = dao.getAllInvoices().mapNotNull { runCatching { json.decodeFromString<BillDocument>(it.payloadJson) }.getOrNull() },
             clients = dao.getAllClients().map { it.toDomain() },
@@ -475,9 +734,131 @@ class BillingRepository(
             receipts = dao.getAllReceipts().map { it.toDomain() },
             cashEntries = dao.getAllCashEntries().map { it.toDomain() },
             recurring = dao.getAllRecurring().mapNotNull { runCatching { json.decodeFromString<RecurringTemplate>(it.payloadJson) }.getOrNull() },
+            users = dao.getAllUsers().map { it.toDomain(json) },
+            deletedIds = getDeletedIdsMap(),
             numberSettings = numberSettingsFlow.first(),
             stockAlertSettings = stockAlertSettingsFlow.first()
         )
+    }
+
+    private suspend fun applyMergedBundle(bundle: BackupBundle) {
+        val deleted = bundle.deletedIds
+        // Apply deletions locally first
+        deleted.keys.forEach { key ->
+            val parts = key.split(":", limit = 2)
+            if (parts.size == 2) {
+                val (prefix, id) = parts
+                when (prefix) {
+                    "bill" -> dao.purgeInvoice(id)
+                    "client" -> dao.deleteClient(id)
+                    "product" -> dao.deleteProduct(id)
+                    "purchase" -> dao.deletePurchase(id)
+                    "expense" -> dao.deleteExpense(id)
+                    "receipt" -> dao.deleteReceipt(id)
+                    "cash" -> dao.deleteCashEntry(id)
+                    "recurring" -> dao.deleteRecurring(id)
+                    "user" -> dao.deleteUser(id)
+                }
+            }
+        }
+        bundle.profiles.forEach { dao.upsertProfile(it.toEntity()) }
+        bundle.clients.forEach { dao.upsertClient(it.toEntity()) }
+        bundle.products.forEach { dao.upsertProduct(it.toEntity()) }
+        bundle.bills.forEach { dao.upsertInvoice(it.toEntity(json.encodeToString(it))) }
+        bundle.purchases.forEach { dao.upsertPurchase(it.toEntity(json.encodeToString(it))) }
+        bundle.expenses.forEach { dao.upsertExpense(it.toEntity()) }
+        bundle.receipts.forEach { dao.upsertReceipt(it.toEntity()) }
+        bundle.cashEntries.forEach { dao.upsertCashEntry(it.toEntity()) }
+        bundle.recurring.forEach { dao.upsertRecurring(it.toEntity(json.encodeToString(it))) }
+        bundle.users.forEach { dao.upsertUser(it.toEntity(json)) }
+        dao.putMeta(AppMetaEntity(META_NUMBER_SETTINGS, json.encodeToString(bundle.numberSettings)))
+        dao.putMeta(AppMetaEntity(META_STOCK_ALERTS, json.encodeToString(bundle.stockAlertSettings)))
+        saveDeletedIdsMap(deleted)
+    }
+
+    suspend fun syncWithCloud(pushLocal: Boolean = true): CloudSyncOutcome<String> = syncMutex.withLock {
+        val cfg = cloudSyncSettingsFlow.first()
+        if (!cfg.enabled) {
+            return@withLock CloudSyncOutcome.Error("Cloud sync is turned off in Settings")
+        }
+        val validationError = CloudSyncManager.validateSettings(cfg)
+        if (validationError != null) {
+            _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = validationError)
+            return@withLock CloudSyncOutcome.Error(validationError)
+        }
+
+        _syncStatus.value = _syncStatus.value.copy(isSyncing = true, message = "Syncing with cloud...")
+        val localBundle = buildSnapshotBundle()
+
+        // Step 1: Pull remote snapshot first so we never overwrite another user's changes
+        val pullResult = CloudSyncManager.pullSnapshot(cfg)
+        if (pullResult is CloudSyncOutcome.Error) {
+            _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pullResult.reason)
+            return@withLock pullResult
+        }
+        val remoteBundle = (pullResult as CloudSyncOutcome.Success).value
+
+        val merged = if (remoteBundle != null) {
+            CloudSyncManager.mergeBundles(localBundle, remoteBundle)
+        } else {
+            localBundle.copy(revision = maxOf(1L, localBundle.revision + 1L))
+        }
+
+        // Apply merged data to local Room DB
+        applyMergedBundle(merged)
+
+        // Step 2: Push merged state if pushLocal == true or server was empty
+        if (pushLocal || remoteBundle == null) {
+            when (val pushResult = CloudSyncManager.pushSnapshot(cfg, merged)) {
+                is CloudSyncOutcome.Error -> {
+                    _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pushResult.reason)
+                    return@withLock pushResult
+                }
+                is CloudSyncOutcome.Success -> {
+                    val now = System.currentTimeMillis()
+                    val msg = "Synced • Rev #${pushResult.revision}"
+                    saveCloudSyncSettings(
+                        cfg.copy(
+                            lastSyncedAt = now,
+                            lastSyncedRevision = pushResult.revision,
+                            lastSyncMessage = msg
+                        )
+                    )
+                    _syncStatus.value = CloudSyncStatus(
+                        isSyncing = false,
+                        lastSuccess = true,
+                        message = msg,
+                        lastSyncedAt = now,
+                        revision = pushResult.revision
+                    )
+                    return@withLock CloudSyncOutcome.Success(msg, pushResult.revision, msg)
+                }
+            }
+        } else {
+            val now = System.currentTimeMillis()
+            val rev = remoteBundle.revision
+            val msg = "Up to date • Rev #$rev"
+            saveCloudSyncSettings(
+                cfg.copy(
+                    lastSyncedAt = now,
+                    lastSyncedRevision = rev,
+                    lastSyncMessage = msg
+                )
+            )
+            _syncStatus.value = CloudSyncStatus(
+                isSyncing = false,
+                lastSuccess = true,
+                message = msg,
+                lastSyncedAt = now,
+                revision = rev
+            )
+            return@withLock CloudSyncOutcome.Success(msg, rev, msg)
+        }
+    }
+
+    // ---- Full JSON Backup Export & Restore ----
+    suspend fun exportBackupJson(): String {
+        val bundle = buildSnapshotBundle()
         return json.encodeToString(bundle)
     }
 
@@ -493,14 +874,18 @@ class BillingRepository(
         bundle.receipts.forEach { dao.upsertReceipt(it.toEntity()); count++ }
         bundle.cashEntries.forEach { dao.upsertCashEntry(it.toEntity()); count++ }
         bundle.recurring.forEach { dao.upsertRecurring(it.toEntity(json.encodeToString(it))); count++ }
+        bundle.users.forEach { dao.upsertUser(it.toEntity(json)); count++ }
         saveNumberSettings(bundle.numberSettings)
         saveStockAlertSettings(bundle.stockAlertSettings)
+        scheduleAutoSync()
         return count
     }
 
     companion object {
+        const val DEFAULT_ADMIN_ID = "admin_default"
         private const val META_NUMBER_SETTINGS = "invoice_number_settings"
         private const val META_STOCK_ALERTS = "stock_alert_settings"
+        private const val META_DELETED_IDS = "sync_deleted_tombstones"
     }
 }
 
@@ -574,4 +959,31 @@ private fun CashBookEntry.toEntity() = CashEntryEntity(
 
 private fun RecurringTemplate.toEntity(payload: String) = RecurringEntity(
     id, profileId, clientName, frequency, nextDate, active, totalAmount, payload, createdAt
+)
+
+private fun UserEntity.toDomain(json: Json) = AppUser(
+    id = id,
+    displayName = displayName,
+    username = username,
+    passwordHash = passwordHash,
+    passwordSalt = passwordSalt,
+    role = runCatching { UserRole.valueOf(role) }.getOrDefault(UserRole.USER),
+    permissions = runCatching { json.decodeFromString<UserPermissions>(permissionsJson) }
+        .getOrDefault(UserPermissions.defaultStaff()),
+    active = active,
+    createdAt = createdAt,
+    updatedAt = updatedAt
+)
+
+private fun AppUser.toEntity(json: Json) = UserEntity(
+    id = id,
+    displayName = displayName,
+    username = username,
+    passwordHash = passwordHash,
+    passwordSalt = passwordSalt,
+    role = role.name,
+    permissionsJson = json.encodeToString(permissions),
+    active = active,
+    createdAt = createdAt,
+    updatedAt = updatedAt
 )

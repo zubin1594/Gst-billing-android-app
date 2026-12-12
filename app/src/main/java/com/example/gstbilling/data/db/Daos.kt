@@ -146,4 +146,20 @@ interface BillingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putMeta(meta: AppMetaEntity)
+
+    // Users & Admins
+    @Query("SELECT * FROM app_users ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, displayName ASC")
+    fun observeUsers(): Flow<List<UserEntity>>
+
+    @Query("SELECT * FROM app_users")
+    suspend fun getAllUsers(): List<UserEntity>
+
+    @Query("SELECT * FROM app_users WHERE id = :id LIMIT 1")
+    suspend fun getUserById(id: String): UserEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUser(user: UserEntity)
+
+    @Query("DELETE FROM app_users WHERE id = :id")
+    suspend fun deleteUser(id: String)
 }

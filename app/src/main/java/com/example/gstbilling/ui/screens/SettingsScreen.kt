@@ -26,16 +26,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gstbilling.domain.BusinessProfile
+import com.example.gstbilling.domain.CloudSyncSettings
 import com.example.gstbilling.domain.GstEngine
 import com.example.gstbilling.domain.InvoiceNumberSettings
 import com.example.gstbilling.domain.StockAlertSettings
 import com.example.gstbilling.ui.BillingViewModel
+import com.example.gstbilling.ui.components.CrmPillBadge
 import com.example.gstbilling.ui.components.DropdownSelector
 import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
 import com.example.gstbilling.utils.InvoicePdfGenerator
 import com.example.gstbilling.utils.LogoUtils
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.launch
 
 @Composable
@@ -47,10 +50,15 @@ fun SettingsScreen(viewModel: BillingViewModel) {
     val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
     val numSettings by viewModel.numberSettings.collectAsStateWithLifecycle()
     val stockSettings by viewModel.stockAlertSettings.collectAsStateWithLifecycle()
+    val syncSettings by viewModel.syncSettings.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
 
     var draftProfile by remember(profile.id, profile.businessName, profile.gstin, profile.logoBase64) { mutableStateOf(profile) }
     var draftNum by remember(numSettings) { mutableStateOf(numSettings) }
     var draftStock by remember(stockSettings) { mutableStateOf(stockSettings) }
+    var draftSync by remember(syncSettings.serverUrl, syncSettings.workspaceId, syncSettings.apiKey, syncSettings.enabled, syncSettings.autoSyncOnChanges) {
+        mutableStateOf(syncSettings)
+    }
     var showNewBusinessDialog by remember { mutableStateOf(false) }
 
     val logoBitmap = remember(draftProfile.logoBase64) {
@@ -433,11 +441,132 @@ fun SettingsScreen(viewModel: BillingViewModel) {
             }
         }
 
+        // Cloud Sync (Self-Hosted Multi-User Sync)
+        item {
+            SectionCard(
+                title = "Cloud Sync (Multi-User Hosting)",
+                subtitle = "Automatically sync bills, proformas, exports, packing lists, purchases, clients & team users across all devices using your own cloud hosting.",
+                trailing = {
+                    CrmPillBadge(
+                        text = when {
+                            syncStatus.isSyncing -> "Syncing..."
+                            draftSync.enabled && syncStatus.lastSuccess == true -> "Synced"
+                            draftSync.enabled && syncStatus.lastSuccess == false -> "Error"
+                            draftSync.enabled -> "Enabled"
+                            else -> "Off"
+                        },
+                        containerColor = when {
+                            syncStatus.lastSuccess == true -> StatusPaid.copy(alpha = 0.16f)
+                            syncStatus.lastSuccess == false -> StatusOverdue.copy(alpha = 0.16f)
+                            else -> MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = when {
+                            syncStatus.lastSuccess == true -> StatusPaid
+                            syncStatus.lastSuccess == false -> StatusOverdue
+                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enable Cloud Sync", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            syncStatus.message.ifBlank { "Connect your PHP or Node.js sync server" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = draftSync.enabled,
+                        onCheckedChange = {
+                            draftSync = draftSync.copy(enabled = it)
+                            viewModel.saveCloudSyncSettings(draftSync)
+                        },
+                        modifier = Modifier.testTag("settings_cloud_sync_switch")
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = draftSync.serverUrl,
+                    onValueChange = { draftSync = draftSync.copy(serverUrl = it.trim()) },
+                    label = { Text("Sync Server URL *") },
+                    placeholder = { Text("https://yourdomain.com/gst-sync/sync.php") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("cloud_sync_url_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftSync.workspaceId,
+                        onValueChange = { draftSync = draftSync.copy(workspaceId = it.replace(" ", "")) },
+                        label = { Text("Workspace ID *") },
+                        placeholder = { Text("my-company-01") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).testTag("cloud_sync_workspace_input")
+                    )
+                    OutlinedTextField(
+                        value = draftSync.apiKey,
+                        onValueChange = { draftSync = draftSync.copy(apiKey = it.trim()) },
+                        label = { Text("Secret API Key *") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).testTag("cloud_sync_key_input")
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Auto-sync whenever any user modifies data", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = draftSync.autoSyncOnChanges,
+                        onCheckedChange = { draftSync = draftSync.copy(autoSyncOnChanges = it) }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { viewModel.saveCloudSyncSettings(draftSync) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("save_cloud_sync_button")
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save Config")
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.saveCloudSyncSettings(draftSync.copy(enabled = true))
+                            draftSync = draftSync.copy(enabled = true)
+                            viewModel.syncNow(pushLocal = true)
+                        },
+                        enabled = !syncStatus.isSyncing,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("sync_now_button")
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (syncStatus.isSyncing) "Syncing..." else "Sync Now")
+                    }
+                }
+            }
+        }
+
         // Backup & Restore
         item {
             SectionCard(
-                title = "Data Backup & Restore (100% Offline)",
-                subtitle = "All your invoices, clients, products, purchases, expenses, and cash entries are stored locally on this device."
+                title = "Data Backup & Restore (Offline JSON)",
+                subtitle = "Export or restore a local JSON snapshot of all invoices, clients, products, purchases, expenses, and users."
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(

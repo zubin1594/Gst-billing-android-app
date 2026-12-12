@@ -36,9 +36,23 @@ import com.example.gstbilling.utils.ReportExporter
 
 @Composable
 fun ReportsScreen(viewModel: BillingViewModel) {
+    val perms by viewModel.currentPermissions.collectAsStateWithLifecycle()
     var activeReport by remember { mutableStateOf<ReportId?>(null) }
 
-    if (activeReport != null) {
+    val allowedReports = remember(perms) {
+        ReportId.entries.filter { r ->
+            val pnlRestricted = !perms.canViewProfitAndLoss && (
+                r == ReportId.PROFIT_LOSS ||
+                    r == ReportId.PARTY_PROFIT_LOSS ||
+                    r == ReportId.ITEM_PROFIT_LOSS ||
+                    r == ReportId.BALANCE_SHEET
+                )
+            val bankRestricted = !perms.canViewCashAndBank && r == ReportId.BANK_STATEMENT
+            !pnlRestricted && !bankRestricted
+        }
+    }
+
+    if (activeReport != null && activeReport in allowedReports) {
         BackHandler { activeReport = null }
         ReportViewerScreen(
             reportId = activeReport!!,
@@ -51,9 +65,9 @@ fun ReportsScreen(viewModel: BillingViewModel) {
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<ReportCategory?>(null) }
 
-    val filteredReports = remember(search, selectedCategory) {
+    val filteredReports = remember(search, selectedCategory, allowedReports) {
         val q = search.trim().lowercase()
-        ReportId.entries.filter { r ->
+        allowedReports.filter { r ->
             val matchCat = selectedCategory == null || r.category == selectedCategory
             val matchQ = q.isEmpty() || r.title.lowercase().contains(q) || r.subtitle.lowercase().contains(q) || r.category.label.lowercase().contains(q)
             matchCat && matchQ
@@ -73,7 +87,7 @@ fun ReportsScreen(viewModel: BillingViewModel) {
             SearchBarField(
                 query = search,
                 onQueryChange = { search = it },
-                placeholder = "Search ${ReportId.entries.size} reports (GSTR-1, Balance Sheet, TDS, Stock...)",
+                placeholder = "Search ${allowedReports.size} reports (GSTR-1, Sales, Stock, TDS...)",
                 tag = "reports_search_bar"
             )
         }
@@ -88,14 +102,18 @@ fun ReportsScreen(viewModel: BillingViewModel) {
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
-                    label = { Text("All (${ReportId.entries.size})") }
+                    shape = RoundedCornerShape(50),
+                    label = { Text("All (${allowedReports.size})") }
                 )
                 ReportCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                        label = { Text(cat.label) }
-                    )
+                    if (allowedReports.any { it.category == cat }) {
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                            shape = RoundedCornerShape(50),
+                            label = { Text(cat.label) }
+                        )
+                    }
                 }
             }
         }
@@ -119,9 +137,9 @@ fun ReportsScreen(viewModel: BillingViewModel) {
 
             items(reports, key = { it.name }) { report ->
                 Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("report_item_${report.name.lowercase()}")
@@ -130,7 +148,7 @@ fun ReportsScreen(viewModel: BillingViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -145,16 +163,16 @@ fun ReportsScreen(viewModel: BillingViewModel) {
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     "PDF / XLS",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open report")

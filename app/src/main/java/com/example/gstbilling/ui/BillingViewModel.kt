@@ -5,7 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.gstbilling.data.repository.BillingRepository
 import com.example.gstbilling.domain.*
+import com.example.gstbilling.utils.CloudSyncOutcome
+import com.example.gstbilling.utils.CloudSyncStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class AttentionSummary(
@@ -20,6 +24,16 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     init {
         viewModelScope.launch { repo.ensureInitialized() }
+        // Periodic background pull every 45s while app is open and cloud sync is enabled
+        viewModelScope.launch {
+            while (isActive) {
+                delay(45_000L)
+                val cfg = syncSettings.value
+                if (cfg.enabled && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
+                    repo.syncWithCloud(pushLocal = false)
+                }
+            }
+        }
     }
 
     val darkMode: StateFlow<Boolean> = repo.darkModeFlow
@@ -31,10 +45,46 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     val activeProfile: StateFlow<BusinessProfile> = repo.activeProfileFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BusinessProfile())
 
+    // ---- Users, Admins & Role-Based Permissions ----
+    val users: StateFlow<List<AppUser>> = repo.usersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val currentUser: StateFlow<AppUser?> = combine(users, repo.loggedInUserIdFlow) { list, id ->
+        if (list.isEmpty()) null
+        else if (id != null) list.firstOrNull { it.id == id && it.active }
+        else {
+            val anyPasswordSet = list.any { it.passwordHash.isNotBlank() }
+            if (!anyPasswordSet) list.firstOrNull { it.role == UserRole.ADMIN && it.active } ?: list.firstOrNull()
+            else null
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val currentPermissions: StateFlow<UserPermissions> = currentUser.map { user ->
+        user?.effectivePermissions ?: UserPermissions.fullAdmin()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPermissions.fullAdmin())
+
+    val isAdmin: StateFlow<Boolean> = currentUser.map { user ->
+        user == null || user.role == UserRole.ADMIN
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val requiresLogin: StateFlow<Boolean> = combine(users, repo.loggedInUserIdFlow) { list, id ->
+        if (list.isEmpty()) false
+        else {
+            val matched = id?.let { uid -> list.firstOrNull { it.id == uid && it.active } }
+            val anyPasswordSet = list.any { it.passwordHash.isNotBlank() }
+            matched == null && (anyPasswordSet || list.size > 1)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    // ---- Cloud Sync ----
+    val syncSettings: StateFlow<CloudSyncSettings> = repo.cloudSyncSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CloudSyncSettings())
+
+    val syncStatus: StateFlow<CloudSyncStatus> = repo.syncStatusFlow
+
     val allBills: StateFlow<List<BillDocument>> = repo.billsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Active business's non-trashed bills
     val bills: StateFlow<List<BillDocument>> = combine(allBills, activeProfile) { list, prof ->
         list.filter { it.trashedAt == null && (it.profileId == prof.id || it.profileId.isBlank()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -158,6 +208,82 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         _snackbarMessage.tryEmit(msg)
     }
 
+    private fun requirePermission(allowed: Boolean, actionLabel: String): Boolean {
+        if (!allowed) {
+            notify("Permission denied: Admin access required to $actionLabel")
+            return false
+        }
+        return true
+    }
+
+    // ---- Auth & Team User Actions ----
+    fun login(username: String, password: String, onResult: (Result<AppUser>) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = repo.authenticateUser(username, password)
+            result.onSuccess { user ->
+                notify("Signed in as ${user.displayName} (${user.role.label})")
+                if (syncSettings.value.enabled) {
+                    repo.syncWithCloud(pushLocal = false)
+                }
+            }.onFailure { err ->
+                notify(err.message ?: "Sign-in failed")
+            }
+            onResult(result)
+        }
+    }
+
+    fun switchUserLock() {
+        viewModelScope.launch {
+            repo.setLoggedInUserId(null)
+            notify("Signed out — select account to continue")
+        }
+    }
+
+    fun saveTeamUser(user: AppUser, newPassword: String? = null, onDone: (Boolean) -> Unit = {}) {
+        if (!requirePermission(isAdmin.value, "manage team users")) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            repo.saveUser(user, newPassword)
+                .onSuccess { saved ->
+                    notify("Saved ${saved.displayName} (${saved.role.label})")
+                    onDone(true)
+                }
+                .onFailure { err ->
+                    notify(err.message ?: "Could not save user")
+                    onDone(false)
+                }
+        }
+    }
+
+    fun deleteTeamUser(userId: String) {
+        if (!requirePermission(isAdmin.value, "delete team users")) return
+        viewModelScope.launch {
+            repo.deleteUser(userId)
+                .onSuccess { notify("User removed") }
+                .onFailure { err -> notify(err.message ?: "Could not delete user") }
+        }
+    }
+
+    // ---- Cloud Sync Actions ----
+    fun saveCloudSyncSettings(settings: CloudSyncSettings) {
+        if (!requirePermission(isAdmin.value || currentPermissions.value.canManageSettings, "configure cloud sync")) return
+        viewModelScope.launch {
+            repo.saveCloudSyncSettings(settings)
+            notify(if (settings.enabled) "Cloud sync settings saved" else "Cloud sync paused")
+        }
+    }
+
+    fun syncNow(pushLocal: Boolean = true) {
+        viewModelScope.launch {
+            when (val res = repo.syncWithCloud(pushLocal = pushLocal)) {
+                is CloudSyncOutcome.Success -> notify(res.message)
+                is CloudSyncOutcome.Error -> notify(res.reason)
+            }
+        }
+    }
+
     fun toggleDarkMode() {
         viewModelScope.launch { repo.setDarkMode(!darkMode.value) }
     }
@@ -174,6 +300,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun saveProfile(profile: BusinessProfile) {
+        if (!requirePermission(currentPermissions.value.canManageSettings, "update business profile")) return
         viewModelScope.launch {
             repo.saveProfile(profile)
             notify("Business profile saved")
@@ -181,6 +308,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteProfile(profileId: String) {
+        if (!requirePermission(currentPermissions.value.canManageSettings, "delete business profile")) return
         viewModelScope.launch {
             repo.deleteProfile(profileId)
             notify("Profile deleted")
@@ -193,29 +321,45 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         prefillClient: ClientRecord? = null,
         onReady: () -> Unit = {}
     ) {
+        if (!requirePermission(currentPermissions.value.canCreateBills, "create invoices")) return
         viewModelScope.launch {
             val prof = activeProfile.value
             val today = GstEngine.localToday()
             val nextNo = repo.peekNextDocNumber(type.prefix, prof.id, type, today)
-            val options = InvoiceOptions(showGst = type.defaultShowGst)
+            val isExport = type == InvoiceType.EXPORT_INVOICE
+            val options = InvoiceOptions(
+                showGst = if (isExport) false else type.defaultShowGst,
+                isLut = false,
+                currency = if (isExport) "USD" else "INR",
+                exchangeRate = if (isExport) 84.0 else 1.0
+            )
             _editingBill.value = BillDocument(
                 id = "",
                 profileId = prof.id,
                 invoiceNumber = nextNo,
                 invoiceType = type.key,
                 invoiceDate = today,
-                dueDate = java.time.LocalDate.now().plusDays(15).toString(),
+                dueDate = java.time.LocalDate.now().plusDays(if (isExport) 30 else 15).toString(),
                 clientId = prefillClient?.id.orEmpty(),
                 clientName = prefillClient?.name.orEmpty(),
-                clientGstin = prefillClient?.gstin.orEmpty(),
-                clientState = prefillClient?.state.orEmpty(),
-                clientCountry = prefillClient?.country?.ifBlank { "India" } ?: "India",
+                clientGstin = if (isExport) "" else prefillClient?.gstin.orEmpty(),
+                clientState = if (isExport) "" else prefillClient?.state.orEmpty(),
+                clientCountry = if (isExport) "" else (prefillClient?.country?.ifBlank { "India" } ?: "India"),
                 clientAddress = prefillClient?.address.orEmpty(),
                 clientPhone = prefillClient?.phone.orEmpty(),
-                clientIsSez = prefillClient?.isSez ?: false,
-                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = if (type.defaultShowGst) 18.0 else 0.0)),
+                clientIsSez = if (isExport) false else (prefillClient?.isSez ?: false),
+                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = if (!isExport && type.defaultShowGst) 18.0 else 0.0)),
+                packingList = if (isExport) listOf(PackingBoxItem(id = "box_1", boxNumber = "Box 1", packageType = "Box")) else emptyList(),
                 options = options,
-                orderDetails = InvoiceOrderDetails(placeOfSupply = prefillClient?.state.orEmpty()),
+                orderDetails = InvoiceOrderDetails(
+                    placeOfSupply = if (isExport) "" else prefillClient?.state.orEmpty(),
+                    countryOfOrigin = "India",
+                    countryOfDestination = "",
+                    incoterms = if (isExport) "FOB" else "",
+                    iecCode = if (isExport) prof.iecCode else "",
+                    adCode = if (isExport) prof.adCode else "",
+                    swiftCode = if (isExport) prof.swiftCode else ""
+                ),
                 terms = prof.termsDefault
             )
             onReady()
@@ -223,15 +367,16 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun startNewExportInvoice(onReady: () -> Unit = {}) {
+        if (!requirePermission(currentPermissions.value.canCreateBills && currentPermissions.value.canViewExportInvoices, "create export invoices")) return
         viewModelScope.launch {
             val prof = activeProfile.value
             val today = GstEngine.localToday()
             val type = InvoiceType.EXPORT_INVOICE
             val nextNo = repo.peekNextDocNumber(type.prefix, prof.id, type, today)
             val options = InvoiceOptions(
-                showGst = true,
-                isLut = true,
-                lutArn = prof.lutArn,
+                showGst = false,
+                isLut = false,
+                lutArn = "",
                 currency = "USD",
                 exchangeRate = 84.0
             )
@@ -242,13 +387,17 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 invoiceType = type.key,
                 invoiceDate = today,
                 dueDate = java.time.LocalDate.now().plusDays(30).toString(),
-                clientCountry = "United States",
-                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = 18.0)),
+                clientGstin = "",
+                clientState = "",
+                clientCountry = "",
+                clientIsSez = false,
+                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = 0.0, cessPercent = 0.0)),
+                packingList = listOf(PackingBoxItem(id = "box_1", boxNumber = "Box 1", packageType = "Box")),
                 options = options,
                 orderDetails = InvoiceOrderDetails(
-                    exportType = "WOPAY",
+                    exportType = "EXPORT",
                     countryOfOrigin = "India",
-                    countryOfDestination = "United States",
+                    countryOfDestination = "",
                     incoterms = "FOB",
                     iecCode = prof.iecCode,
                     adCode = prof.adCode,
@@ -261,14 +410,17 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun editExistingBill(bill: BillDocument, onReady: () -> Unit = {}) {
+        if (!requirePermission(currentPermissions.value.canEditBills, "edit invoices")) return
         _editingBill.value = bill
         onReady()
     }
 
     fun duplicateBill(bill: BillDocument, convertTo: InvoiceType? = null, onReady: () -> Unit = {}) {
+        if (!requirePermission(currentPermissions.value.canCreateBills, "duplicate invoices")) return
         viewModelScope.launch {
             val prof = activeProfile.value
             val targetType = convertTo ?: InvoiceType.fromKey(bill.invoiceType)
+            val isExport = targetType == InvoiceType.EXPORT_INVOICE
             val today = GstEngine.localToday()
             val nextNo = repo.peekNextDocNumber(targetType.prefix, prof.id, targetType, today)
             _editingBill.value = bill.copy(
@@ -280,26 +432,54 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 payments = emptyList(),
                 paidAmount = 0.0,
                 stockApplied = emptyMap(),
-                options = bill.options.copy(showGst = targetType.defaultShowGst)
+                clientGstin = if (isExport) "" else bill.clientGstin,
+                clientState = if (isExport) "" else bill.clientState,
+                items = if (isExport) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
+                options = bill.options.copy(showGst = if (isExport) false else targetType.defaultShowGst, isLut = false)
             )
             onReady()
         }
     }
 
     fun saveInvoice(bill: BillDocument, onSaved: (BillDocument) -> Unit = {}) {
+        val isNew = bill.id.isBlank()
+        val allowed = if (isNew) currentPermissions.value.canCreateBills else currentPermissions.value.canEditBills
+        if (!requirePermission(allowed, if (isNew) "create invoices" else "edit invoices")) return
         viewModelScope.launch {
-            val isNew = bill.id.isBlank()
             val type = InvoiceType.fromKey(bill.invoiceType)
+            val isExport = type == InvoiceType.EXPORT_INVOICE
             val prof = activeProfile.value
-            // Reserve counter if it's new and still has peeked number
-            val finalNo = if (isNew) {
-                val peeked = repo.peekNextDocNumber(type.prefix, prof.id, type, bill.invoiceDate)
-                if (bill.invoiceNumber.isBlank() || bill.invoiceNumber == peeked) {
-                    repo.reserveNextDocNumber(type.prefix, prof.id, type, bill.invoiceDate)
-                } else bill.invoiceNumber
-            } else bill.invoiceNumber
+            val sanitizedBill = if (isExport) {
+                val zeroItems = bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) }
+                val cleanOpts = bill.options.copy(showGst = false, isLut = false, showCess = false, reverseCharge = false)
+                val totals = GstEngine.computeInvoiceTotals(
+                    items = zeroItems,
+                    profile = prof,
+                    clientState = "",
+                    clientGstin = "",
+                    clientCountry = bill.orderDetails.countryOfDestination.ifBlank { bill.clientCountry },
+                    clientIsSez = false,
+                    placeOfSupply = "",
+                    options = cleanOpts
+                )
+                bill.copy(
+                    clientGstin = "",
+                    clientState = "",
+                    clientIsSez = false,
+                    items = zeroItems,
+                    options = cleanOpts,
+                    totals = totals
+                )
+            } else bill
 
-            val saved = repo.saveBill(bill.copy(profileId = prof.id, invoiceNumber = finalNo), isNew)
+            val finalNo = if (isNew) {
+                val peeked = repo.peekNextDocNumber(type.prefix, prof.id, type, sanitizedBill.invoiceDate)
+                if (sanitizedBill.invoiceNumber.isBlank() || sanitizedBill.invoiceNumber == peeked) {
+                    repo.reserveNextDocNumber(type.prefix, prof.id, type, sanitizedBill.invoiceDate)
+                } else sanitizedBill.invoiceNumber
+            } else sanitizedBill.invoiceNumber
+
+            val saved = repo.saveBill(sanitizedBill.copy(profileId = prof.id, invoiceNumber = finalNo), isNew)
             _editingBill.value = saved
             notify("Saved ${saved.invoiceNumber}")
             onSaved(saved)
@@ -307,6 +487,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun recordPayment(bill: BillDocument, amount: Double, mode: String, date: String, note: String) {
+        if (!requirePermission(currentPermissions.value.canEditBills, "record payments")) return
         viewModelScope.launch {
             repo.recordBillPayment(bill, amount, mode, date, note, alsoCreateReceipt = true)
             notify("Payment recorded for ${bill.invoiceNumber}")
@@ -314,6 +495,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun markBillPaid(bill: BillDocument, mode: String = "bank-transfer") {
+        if (!requirePermission(currentPermissions.value.canEditBills, "update payment status")) return
         viewModelScope.launch {
             repo.markBillPaid(bill, mode)
             notify("Marked ${bill.invoiceNumber} as Paid")
@@ -321,6 +503,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun markBillUnpaid(bill: BillDocument) {
+        if (!requirePermission(currentPermissions.value.canEditBills, "update payment status")) return
         viewModelScope.launch {
             repo.markBillUnpaid(bill)
             notify("Marked ${bill.invoiceNumber} as Unpaid")
@@ -328,6 +511,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun toggleCancelBill(bill: BillDocument) {
+        if (!requirePermission(currentPermissions.value.canEditBills, "cancel invoices")) return
         viewModelScope.launch {
             val updated = repo.toggleCancelBill(bill)
             notify(if (updated.status == "cancelled") "Cancelled ${bill.invoiceNumber}" else "Restored ${bill.invoiceNumber}")
@@ -335,6 +519,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun trashBill(bill: BillDocument) {
+        if (!requirePermission(currentPermissions.value.canDeleteBills, "delete bills")) return
         viewModelScope.launch {
             repo.trashBill(bill)
             notify("Moved ${bill.invoiceNumber} to Trash")
@@ -342,6 +527,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun restoreBill(bill: BillDocument) {
+        if (!requirePermission(currentPermissions.value.canDeleteBills, "restore bills")) return
         viewModelScope.launch {
             repo.restoreBillFromTrash(bill)
             notify("Restored ${bill.invoiceNumber}")
@@ -349,6 +535,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun purgeBill(billId: String) {
+        if (!requirePermission(currentPermissions.value.canDeleteBills, "permanently delete bills")) return
         viewModelScope.launch {
             repo.purgeBill(billId)
             notify("Deleted permanently")
@@ -357,6 +544,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Clients ----
     fun saveClient(client: ClientRecord) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "save clients")) return
         viewModelScope.launch {
             repo.saveClient(client)
             notify("Saved client ${client.name}")
@@ -364,6 +552,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteClient(id: String) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "delete clients")) return
         viewModelScope.launch {
             repo.deleteClient(id)
             notify("Deleted client")
@@ -372,6 +561,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Products ----
     fun saveProduct(product: ProductRecord) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "save products")) return
         viewModelScope.launch {
             repo.saveProduct(product)
             notify("Saved ${product.name}")
@@ -379,6 +569,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun adjustStock(productId: String, delta: Double) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "adjust stock")) return
         viewModelScope.launch {
             repo.adjustProductStock(productId, delta)
             notify("Stock updated")
@@ -386,6 +577,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteProduct(id: String) {
+        if (!requirePermission(currentPermissions.value.canManageClientsProducts, "delete products")) return
         viewModelScope.launch {
             repo.deleteProduct(id)
             notify("Deleted product")
@@ -394,6 +586,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Purchases ----
     fun savePurchase(purchase: PurchaseRecord) {
+        if (!requirePermission(currentPermissions.value.canManagePurchasesExpenses, "save purchases")) return
         viewModelScope.launch {
             repo.savePurchase(purchase.copy(profileId = activeProfile.value.id))
             notify("Saved purchase bill")
@@ -401,6 +594,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deletePurchase(id: String) {
+        if (!requirePermission(currentPermissions.value.canManagePurchasesExpenses, "delete purchases")) return
         viewModelScope.launch {
             repo.deletePurchase(id)
             notify("Deleted purchase")
@@ -409,6 +603,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Expenses ----
     fun saveExpense(expense: ExpenseRecord) {
+        if (!requirePermission(currentPermissions.value.canManagePurchasesExpenses, "save expenses")) return
         viewModelScope.launch {
             repo.saveExpense(expense.copy(profileId = activeProfile.value.id))
             notify("Saved expense")
@@ -416,6 +611,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteExpense(id: String) {
+        if (!requirePermission(currentPermissions.value.canManagePurchasesExpenses, "delete expenses")) return
         viewModelScope.launch {
             repo.deleteExpense(id)
             notify("Deleted expense")
@@ -424,6 +620,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Receipts ----
     fun saveReceipt(receipt: ReceiptRecord) {
+        if (!requirePermission(currentPermissions.value.canCreateBills, "save receipts")) return
         viewModelScope.launch {
             repo.saveReceipt(receipt.copy(profileId = activeProfile.value.id))
             notify("Saved receipt voucher")
@@ -431,6 +628,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteReceipt(id: String) {
+        if (!requirePermission(currentPermissions.value.canDeleteBills, "delete receipts")) return
         viewModelScope.launch {
             repo.deleteReceipt(id)
             notify("Deleted receipt")
@@ -439,6 +637,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Cash Book ----
     fun saveCashEntry(entry: CashBookEntry) {
+        if (!requirePermission(currentPermissions.value.canViewCashAndBank, "manage cash & bank")) return
         viewModelScope.launch {
             repo.saveCashEntry(entry.copy(profileId = activeProfile.value.id))
             notify("Saved cash entry")
@@ -446,6 +645,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteCashEntry(id: String) {
+        if (!requirePermission(currentPermissions.value.canViewCashAndBank, "delete cash entries")) return
         viewModelScope.launch {
             repo.deleteCashEntry(id)
             notify("Deleted cash entry")
@@ -454,6 +654,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Recurring ----
     fun saveRecurring(template: RecurringTemplate) {
+        if (!requirePermission(currentPermissions.value.canCreateBills, "save recurring schedules")) return
         viewModelScope.launch {
             repo.saveRecurring(template.copy(profileId = activeProfile.value.id))
             notify("Saved recurring schedule")
@@ -461,6 +662,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun deleteRecurring(id: String) {
+        if (!requirePermission(currentPermissions.value.canDeleteBills, "delete recurring schedules")) return
         viewModelScope.launch {
             repo.deleteRecurring(id)
             notify("Deleted recurring schedule")
@@ -468,6 +670,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun generateRecurringNow(template: RecurringTemplate) {
+        if (!requirePermission(currentPermissions.value.canCreateBills, "generate recurring invoices")) return
         viewModelScope.launch {
             val saved = repo.generateFromRecurring(template, activeProfile.value)
             notify("Generated invoice ${saved.invoiceNumber}")
@@ -476,6 +679,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     // ---- Settings & Backup ----
     fun saveNumberSettings(settings: InvoiceNumberSettings) {
+        if (!requirePermission(currentPermissions.value.canManageSettings, "change numbering settings")) return
         viewModelScope.launch {
             repo.saveNumberSettings(settings)
             notify("Invoice numbering settings saved")
@@ -483,6 +687,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     fun saveStockAlertSettings(settings: StockAlertSettings) {
+        if (!requirePermission(currentPermissions.value.canManageSettings, "change stock alert settings")) return
         viewModelScope.launch {
             repo.saveStockAlertSettings(settings)
             notify("Stock alert settings saved")
@@ -492,6 +697,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     suspend fun exportBackupJson(): String = repo.exportBackupJson()
 
     fun importBackupJson(rawJson: String) {
+        if (!requirePermission(currentPermissions.value.canManageSettings, "restore backup")) return
         viewModelScope.launch {
             runCatching { repo.importBackupJson(rawJson) }
                 .onSuccess { count -> notify("Restored $count records from backup") }
