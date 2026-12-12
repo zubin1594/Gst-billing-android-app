@@ -891,15 +891,55 @@ class BillingRepository(
 
 // ---- Mappers ----
 private fun BusinessProfileEntity.toDomain() = BusinessProfile(
-    id, businessName, address, state, country, gstin, pan, email, phone,
-    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive,
-    logoBase64, iecCode, adCode, swiftCode
+    id = id,
+    businessName = businessName,
+    address = address,
+    state = state,
+    country = country,
+    gstin = gstin,
+    pan = pan,
+    email = email,
+    phone = phone,
+    bankName = bankName,
+    accountNumber = accountNumber,
+    ifsc = ifsc,
+    upiId = upiId,
+    lutArn = lutArn,
+    termsDefault = termsDefault,
+    isActive = isActive,
+    logoBase64 = logoBase64,
+    signatureBase64 = signatureBase64,
+    billThemeColor = billThemeColor,
+    bankOpeningBalance = bankOpeningBalance,
+    iecCode = iecCode,
+    adCode = adCode,
+    swiftCode = swiftCode
 )
 
 private fun BusinessProfile.toEntity() = BusinessProfileEntity(
-    id, businessName, address, state, country, gstin, pan, email, phone,
-    bankName, accountNumber, ifsc, upiId, lutArn, termsDefault, isActive,
-    logoBase64, iecCode, adCode, swiftCode
+    id = id,
+    businessName = businessName,
+    address = address,
+    state = state,
+    country = country,
+    gstin = gstin,
+    pan = pan,
+    email = email,
+    phone = phone,
+    bankName = bankName,
+    accountNumber = accountNumber,
+    ifsc = ifsc,
+    upiId = upiId,
+    lutArn = lutArn,
+    termsDefault = termsDefault,
+    isActive = isActive,
+    logoBase64 = logoBase64,
+    signatureBase64 = signatureBase64,
+    billThemeColor = billThemeColor,
+    bankOpeningBalance = bankOpeningBalance,
+    iecCode = iecCode,
+    adCode = adCode,
+    swiftCode = swiftCode
 )
 
 private fun BillDocument.toEntity(payload: String) = InvoiceEntity(
@@ -950,11 +990,31 @@ private fun ReceiptRecord.toEntity() = ReceiptEntity(
 )
 
 private fun CashEntryEntity.toDomain() = CashBookEntry(
-    id, profileId, date, type, amount, name, category, note, "manual", false, createdAt
+    id = id,
+    profileId = profileId,
+    date = date,
+    type = type,
+    amount = amount,
+    name = name,
+    category = category,
+    note = note,
+    source = "manual",
+    account = account.ifBlank { "cash" },
+    readOnly = false,
+    createdAt = createdAt
 )
 
 private fun CashBookEntry.toEntity() = CashEntryEntity(
-    id, profileId, date, type, amount, name, category, note, createdAt
+    id = id,
+    profileId = profileId,
+    date = date,
+    type = type,
+    amount = amount,
+    name = name,
+    category = category,
+    note = note,
+    account = account.ifBlank { "cash" },
+    createdAt = createdAt
 )
 
 private fun RecurringTemplate.toEntity(payload: String) = RecurringEntity(
@@ -970,6 +1030,9 @@ private fun UserEntity.toDomain(json: Json) = AppUser(
     role = runCatching { UserRole.valueOf(role) }.getOrDefault(UserRole.USER),
     permissions = runCatching { json.decodeFromString<UserPermissions>(permissionsJson) }
         .getOrDefault(UserPermissions.defaultStaff()),
+    commissionSlabs = runCatching { json.decodeFromString<List<CommissionSlab>>(commissionSlabsJson) }
+        .getOrDefault(emptyList()),
+    commissionMode = commissionMode.ifBlank { "flat_slab" },
     active = active,
     createdAt = createdAt,
     updatedAt = updatedAt
@@ -983,6 +1046,8 @@ private fun AppUser.toEntity(json: Json) = UserEntity(
     passwordSalt = passwordSalt,
     role = role.name,
     permissionsJson = json.encodeToString(permissions),
+    commissionSlabsJson = json.encodeToString(commissionSlabs),
+    commissionMode = commissionMode.ifBlank { "flat_slab" },
     active = active,
     createdAt = createdAt,
     updatedAt = updatedAt

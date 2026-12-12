@@ -42,6 +42,7 @@ import kotlinx.serialization.Serializable
 // Type-safe Navigation Compose routes
 @Serializable object RouteDashboard
 @Serializable object RouteNewInvoice
+@Serializable object RouteNonGstSales
 @Serializable object RouteExportInvoice
 @Serializable object RouteClients
 @Serializable object RouteProducts
@@ -67,6 +68,7 @@ private data class NavDestination(
 private val ALL_DESTINATIONS = listOf(
     NavDestination(RouteDashboard, RouteDashboard::class.qualifiedName!!, "Dashboard", Icons.Default.Home, "CRM Billing"),
     NavDestination(RouteNewInvoice, RouteNewInvoice::class.qualifiedName!!, "New Invoice", Icons.Default.AddCircleOutline, "CRM Billing"),
+    NavDestination(RouteNonGstSales, RouteNonGstSales::class.qualifiedName!!, "Non-GST Sales", Icons.Default.ReceiptLong, "CRM Billing"),
     NavDestination(RouteExportInvoice, RouteExportInvoice::class.qualifiedName!!, "Export Invoice", Icons.Default.FlightTakeoff, "CRM Billing"),
     NavDestination(RouteClients, RouteClients::class.qualifiedName!!, "Clients", Icons.Default.People, "CRM Billing"),
     NavDestination(RouteProducts, RouteProducts::class.qualifiedName!!, "Products", Icons.Default.Inventory2, "CRM Billing"),
@@ -85,6 +87,7 @@ private val ALL_DESTINATIONS = listOf(
 private fun isDestinationAllowed(route: Any, perms: UserPermissions, isAdmin: Boolean): Boolean = when (route) {
     RouteDashboard -> true
     RouteNewInvoice -> perms.canCreateBills
+    RouteNonGstSales -> perms.canCreateBills || perms.canEditBills
     RouteExportInvoice -> perms.canViewExportInvoices
     RouteClients, RouteProducts -> perms.canManageClientsProducts
     RoutePurchases, RouteExpenses -> perms.canManagePurchasesExpenses
@@ -452,6 +455,21 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                             InvoiceEditorScreen(
                                 viewModel = viewModel,
                                 onDone = { navController.popBackStack() }
+                            )
+                        }
+                        composable<RouteNonGstSales> {
+                            NonGstSalesScreen(
+                                viewModel = viewModel,
+                                onCreateNonGstSale = {
+                                    viewModel.startNewNonGstInvoice {
+                                        navController.navigate(RouteNewInvoice) { launchSingleTop = true }
+                                    }
+                                },
+                                onEditBill = { bill ->
+                                    viewModel.editExistingBill(bill) {
+                                        navController.navigate(RouteNewInvoice) { launchSingleTop = true }
+                                    }
+                                }
                             )
                         }
                         composable<RouteExportInvoice> {

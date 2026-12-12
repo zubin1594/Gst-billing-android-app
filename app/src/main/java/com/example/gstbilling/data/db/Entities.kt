@@ -22,6 +22,9 @@ data class BusinessProfileEntity(
     val termsDefault: String,
     val isActive: Boolean,
     val logoBase64: String = "",
+    val signatureBase64: String = "",
+    val billThemeColor: String = "navy",
+    val bankOpeningBalance: Double = 0.0,
     val iecCode: String = "",
     val adCode: String = "",
     val swiftCode: String = ""
@@ -150,6 +153,7 @@ data class CashEntryEntity(
     val name: String,
     val category: String,
     val note: String,
+    val account: String = "cash",
     val createdAt: Long
 )
 
@@ -181,6 +185,8 @@ data class UserEntity(
     val passwordSalt: String,
     val role: String,
     val permissionsJson: String,
+    val commissionSlabsJson: String = "[]",
+    val commissionMode: String = "flat_slab",
     val active: Boolean,
     val createdAt: Long,
     val updatedAt: Long

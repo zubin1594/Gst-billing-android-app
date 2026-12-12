@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppMetaEntity::class,
         UserEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -67,6 +67,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE business_profiles ADD COLUMN signatureBase64 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE business_profiles ADD COLUMN billThemeColor TEXT NOT NULL DEFAULT 'navy'")
+                db.execSQL("ALTER TABLE business_profiles ADD COLUMN bankOpeningBalance REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE cash_entries ADD COLUMN account TEXT NOT NULL DEFAULT 'cash'")
+                db.execSQL("ALTER TABLE app_users ADD COLUMN commissionSlabsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE app_users ADD COLUMN commissionMode TEXT NOT NULL DEFAULT 'flat_slab'")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -74,7 +85,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "free_gst_billing.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

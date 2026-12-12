@@ -43,6 +43,9 @@ fun InvoiceEditorScreen(
     val profile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val clients by viewModel.clients.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val users by viewModel.users.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val initialBill by viewModel.editingBill.collectAsStateWithLifecycle()
 
     var bill by remember(initialBill?.id, initialBill?.invoiceNumber) {
@@ -51,18 +54,46 @@ fun InvoiceEditorScreen(
                 profileId = profile.id,
                 invoiceDate = GstEngine.localToday(),
                 items = listOf(InvoiceLineItem(id = "line_1")),
-                terms = profile.termsDefault
+                terms = profile.termsDefault,
+                createdByUserId = currentUser?.id.orEmpty(),
+                createdByUserName = currentUser?.displayName.orEmpty()
             )
         )
     }
+
+    // Payment status & Cash/Bank account state during bill / estimate creation
+    val initialPayStatus = remember(initialBill?.id, initialBill?.invoiceNumber) {
+        val b = initialBill
+        when {
+            b == null || b.paidAmount <= 0.005 -> "unpaid"
+            b.paidAmount + 0.01 >= GstEngine.amountDue(b) && GstEngine.amountDue(b) > 0 -> "paid"
+            else -> "partial"
+        }
+    }
+    val initialPayMode = remember(initialBill?.id, initialBill?.invoiceNumber) {
+        initialBill?.payments?.lastOrNull()?.mode?.ifBlank { "bank-transfer" } ?: "bank-transfer"
+    }
+    var payStatusChoice by remember(initialBill?.id, initialBill?.invoiceNumber) { mutableStateOf(initialPayStatus) }
+    var partialPaidText by remember(initialBill?.id, initialBill?.invoiceNumber) {
+        mutableStateOf(if (initialBill != null && initialBill!!.paidAmount > 0.0) trimDouble(initialBill!!.paidAmount) else "")
+    }
+    var paymentAccount by remember(initialBill?.id, initialBill?.invoiceNumber) {
+        mutableStateOf(if (GstEngine.isCashMode(initialPayMode)) "cash" else "bank")
+    }
+    var paymentMethod by remember(initialBill?.id, initialBill?.invoiceNumber) {
+        mutableStateOf(initialPayMode)
+    }
+    var paymentTouched by remember(initialBill?.id, initialBill?.invoiceNumber) { mutableStateOf(false) }
 
     var showProductPickerForLine by remember { mutableStateOf<Int?>(null) }
     var showClientPicker by remember { mutableStateOf(false) }
 
     val currentType = InvoiceType.fromKey(bill.invoiceType)
     val isExportInvoice = currentType == InvoiceType.EXPORT_INVOICE
-    val effectiveOptions = remember(bill.options, isExportInvoice) {
-        if (isExportInvoice) {
+    val isNonGstSale = currentType == InvoiceType.NON_GST_SALE
+    val isZeroTaxDoc = isExportInvoice || isNonGstSale
+    val effectiveOptions = remember(bill.options, isZeroTaxDoc) {
+        if (isZeroTaxDoc) {
             bill.options.copy(
                 showGst = false,
                 taxInclusive = false,
@@ -78,19 +109,53 @@ fun InvoiceEditorScreen(
         }
     }
 
-    // Live reactive Totals computation (zero GST when Export Invoice)
-    val liveTotals = remember(bill.items, profile, bill.clientState, bill.clientGstin, bill.clientCountry, bill.clientIsSez, bill.orderDetails.placeOfSupply, effectiveOptions, isExportInvoice) {
-        val itemsForCalc = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
+    // Live reactive Totals computation (zero GST when Export Invoice or Non-GST Sale)
+    val liveTotals = remember(bill.items, profile, bill.clientState, bill.clientGstin, bill.clientCountry, bill.clientIsSez, bill.orderDetails.placeOfSupply, effectiveOptions, isExportInvoice, isZeroTaxDoc) {
+        val itemsForCalc = if (isZeroTaxDoc) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
         GstEngine.computeInvoiceTotals(
             items = itemsForCalc,
             profile = profile,
             clientState = if (isExportInvoice) "" else bill.clientState,
-            clientGstin = if (isExportInvoice) "" else bill.clientGstin,
+            clientGstin = if (isZeroTaxDoc) "" else bill.clientGstin,
             clientCountry = bill.clientCountry,
-            clientIsSez = if (isExportInvoice) false else bill.clientIsSez,
+            clientIsSez = if (isZeroTaxDoc) false else bill.clientIsSez,
             placeOfSupply = if (isExportInvoice) "" else bill.orderDetails.placeOfSupply,
             options = effectiveOptions
         )
+    }
+
+    fun buildBillForSave(): BillDocument {
+        val cleanedItems = if (isZeroTaxDoc) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
+        val base = bill.copy(
+            items = cleanedItems,
+            options = effectiveOptions,
+            totals = liveTotals
+        )
+        val shouldApplyPayment = paymentTouched || base.id.isBlank()
+        if (!shouldApplyPayment) return base
+
+        val dueTotal = GstEngine.amountDue(base)
+        val finalMode = if (paymentAccount == "cash") "cash" else paymentMethod.ifBlank { "bank-transfer" }
+        val targetPaid = when (payStatusChoice) {
+            "paid" -> dueTotal
+            "partial" -> (partialPaidText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, dueTotal)
+            else -> 0.0
+        }
+        val nextPayments = if (targetPaid <= 0.005) {
+            emptyList()
+        } else {
+            listOf(
+                InvoicePayment(
+                    id = base.payments.firstOrNull()?.id ?: "pay_${UUID.randomUUID().toString().take(8)}",
+                    amount = GstEngine.r2(targetPaid),
+                    date = base.invoiceDate.ifBlank { GstEngine.localToday() },
+                    mode = finalMode,
+                    note = if (payStatusChoice == "paid") "Full payment received" else "Partial payment received",
+                    recordedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        return base.copy(payments = nextPayments, paidAmount = GstEngine.r2(targetPaid))
     }
 
     val currency = effectiveOptions.currency.ifBlank { "INR" }
@@ -153,18 +218,20 @@ fun InvoiceEditorScreen(
                     options = InvoiceType.entries.map { it to it.label },
                     onSelect = { selected ->
                         val switchingToExport = selected == InvoiceType.EXPORT_INVOICE
+                        val switchingToNonGst = selected == InvoiceType.NON_GST_SALE
+                        val zeroTax = switchingToExport || switchingToNonGst
                         bill = bill.copy(
                             invoiceType = selected.key,
-                            clientGstin = if (switchingToExport) "" else bill.clientGstin,
+                            clientGstin = if (zeroTax) "" else bill.clientGstin,
                             clientState = if (switchingToExport) "" else bill.clientState,
                             clientCountry = if (switchingToExport && bill.clientCountry.equals("India", ignoreCase = true)) "" else bill.clientCountry,
-                            items = if (switchingToExport) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
+                            items = if (zeroTax) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
                             options = bill.options.copy(
-                                showGst = if (switchingToExport) false else selected.defaultShowGst,
+                                showGst = if (zeroTax) false else selected.defaultShowGst,
                                 isLut = false,
-                                lutArn = if (switchingToExport) "" else bill.options.lutArn,
-                                currency = if (switchingToExport && bill.options.currency == "INR") "USD" else bill.options.currency,
-                                exchangeRate = if (switchingToExport && bill.options.exchangeRate <= 1.0) 84.0 else bill.options.exchangeRate
+                                lutArn = if (zeroTax) "" else bill.options.lutArn,
+                                currency = if (switchingToExport && bill.options.currency == "INR") "USD" else if (!switchingToExport) "INR" else bill.options.currency,
+                                exchangeRate = if (switchingToExport && bill.options.exchangeRate <= 1.0) 84.0 else if (!switchingToExport) 1.0 else bill.options.exchangeRate
                             ),
                             orderDetails = if (switchingToExport) {
                                 bill.orderDetails.copy(
@@ -182,7 +249,7 @@ fun InvoiceEditorScreen(
                     OutlinedTextField(
                         value = bill.invoiceNumber,
                         onValueChange = { bill = bill.copy(invoiceNumber = it) },
-                        label = { Text("Invoice No *") },
+                        label = { Text(if (isNonGstSale) "Non-GST Bill No *" else "Invoice No *") },
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("invoice_number_input")
                     )
@@ -225,6 +292,20 @@ fun InvoiceEditorScreen(
                         label = { Text("Due Date") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+                if (isAdmin && users.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    val activeUsers = users.filter { it.active }
+                    val selectedStaff = activeUsers.firstOrNull { it.id == bill.createdByUserId }
+                        ?: activeUsers.firstOrNull { it.id == currentUser?.id }
+                    DropdownSelector(
+                        label = "Salesperson / Billed By (Commission)",
+                        selectedLabel = selectedStaff?.displayName ?: bill.createdByUserName.ifBlank { "Current User" },
+                        options = activeUsers.map { it to "${it.displayName} (@${it.username})" },
+                        onSelect = { u ->
+                            bill = bill.copy(createdByUserId = u.id, createdByUserName = u.displayName)
+                        }
                     )
                 }
             }
@@ -683,16 +764,16 @@ fun InvoiceEditorScreen(
             }
         }
 
-        // GST & Tax Options (Export Invoices exclude all GST options)
+        // GST, Discount & Shipping Options (Export & Non-GST exclude all GST options)
         item {
-            SectionCard(title = if (isExportInvoice) "Discount & Rounding Options" else "GST, Discount & Compliance Options") {
+            SectionCard(title = if (isZeroTaxDoc) "Discount, Shipping & Rounding" else "GST, Discount, Shipping & Compliance") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!isExportInvoice) {
+                    if (!isZeroTaxDoc) {
                         FilterChip(
                             selected = bill.options.showGst,
                             onClick = { bill = bill.copy(options = bill.options.copy(showGst = !bill.options.showGst)) },
@@ -732,7 +813,7 @@ fun InvoiceEditorScreen(
                     )
                 }
 
-                if (!isExportInvoice && bill.options.showTds) {
+                if (!isZeroTaxDoc && bill.options.showTds) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -760,18 +841,144 @@ fun InvoiceEditorScreen(
                     OutlinedTextField(
                         value = if (bill.options.invoiceDiscountValue == 0.0) "" else trimDouble(bill.options.invoiceDiscountValue),
                         onValueChange = { bill = bill.copy(options = bill.options.copy(invoiceDiscountValue = it.toDoubleOrNull() ?: 0.0)) },
-                        label = { Text("Whole-Bill Discount") },
+                        label = { Text("Bill Discount") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    if (!isExportInvoice) {
+                    OutlinedTextField(
+                        value = if (bill.options.shippingCharges == 0.0) "" else trimDouble(bill.options.shippingCharges),
+                        onValueChange = { bill = bill.copy(options = bill.options.copy(shippingCharges = it.toDoubleOrNull() ?: 0.0)) },
+                        label = { Text("Shipping ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).testTag("invoice_shipping_input")
+                    )
+                }
+                if (!isZeroTaxDoc && bill.options.invoiceDiscountValue > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    FilterChip(
+                        selected = bill.options.invoiceDiscountBeforeGst,
+                        onClick = { bill = bill.copy(options = bill.options.copy(invoiceDiscountBeforeGst = !bill.options.invoiceDiscountBeforeGst)) },
+                        shape = RoundedCornerShape(50),
+                        label = { Text(if (bill.options.invoiceDiscountBeforeGst) "Discount Before GST" else "Discount After GST") }
+                    )
+                }
+            }
+        }
+
+        // Payment Status (Unpaid / Partially Received / Fully Received) & Cash vs Bank Auto-Sync
+        item {
+            SectionCard(
+                title = "Payment Received & Account",
+                subtitle = "Mark if payment is received now (Cash or Bank). Bank payments automatically credit your Bank Balance."
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = payStatusChoice == "unpaid",
+                        onClick = { payStatusChoice = "unpaid"; paymentTouched = true },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Unpaid") },
+                        modifier = Modifier.testTag("pay_status_unpaid")
+                    )
+                    FilterChip(
+                        selected = payStatusChoice == "partial",
+                        onClick = { payStatusChoice = "partial"; paymentTouched = true },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Partially Received") },
+                        modifier = Modifier.testTag("pay_status_partial")
+                    )
+                    FilterChip(
+                        selected = payStatusChoice == "paid",
+                        onClick = { payStatusChoice = "paid"; paymentTouched = true },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Fully Received") },
+                        modifier = Modifier.testTag("pay_status_paid")
+                    )
+                }
+
+                if (payStatusChoice != "unpaid") {
+                    Spacer(Modifier.height(10.dp))
+                    if (payStatusChoice == "partial") {
+                        OutlinedTextField(
+                            value = partialPaidText,
+                            onValueChange = { partialPaidText = it; paymentTouched = true },
+                            label = { Text("Amount Received ($currency) *") },
+                            placeholder = { Text("Max ${trimDouble(liveTotals.total)}") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("partial_received_input")
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Text("Received Into Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         FilterChip(
-                            selected = bill.options.invoiceDiscountBeforeGst,
-                            onClick = { bill = bill.copy(options = bill.options.copy(invoiceDiscountBeforeGst = !bill.options.invoiceDiscountBeforeGst)) },
+                            selected = paymentAccount == "bank",
+                            onClick = {
+                                paymentAccount = "bank"
+                                if (paymentMethod == "cash") paymentMethod = "bank-transfer"
+                                paymentTouched = true
+                            },
                             shape = RoundedCornerShape(50),
-                            label = { Text(if (bill.options.invoiceDiscountBeforeGst) "Before GST" else "After GST") }
+                            leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Bank / UPI") },
+                            modifier = Modifier.weight(1f).testTag("pay_account_bank")
+                        )
+                        FilterChip(
+                            selected = paymentAccount == "cash",
+                            onClick = {
+                                paymentAccount = "cash"
+                                paymentMethod = "cash"
+                                paymentTouched = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Cash") },
+                            modifier = Modifier.weight(1f).testTag("pay_account_cash")
+                        )
+                    }
+
+                    if (paymentAccount == "bank") {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GstEngine.PAYMENT_MODES.filter { it.first != "cash" }.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = paymentMethod == key,
+                                    onClick = { paymentMethod = key; paymentTouched = true },
+                                    shape = RoundedCornerShape(50),
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+
+                    val previewAmt = if (payStatusChoice == "paid") liveTotals.total else (partialPaidText.toDoubleOrNull() ?: 0.0)
+                    if (previewAmt > 0.0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (paymentAccount == "bank") {
+                                "✓ ${GstEngine.formatCurrency(previewAmt, currency)} will automatically credit Bank Balance."
+                            } else {
+                                "✓ ${GstEngine.formatCurrency(previewAmt, currency)} will automatically credit Cash in Hand."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusPaid,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -787,10 +994,19 @@ fun InvoiceEditorScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isExportInvoice) "Export Summary" else "Tax Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                isExportInvoice -> "Export Summary"
+                                isNonGstSale -> "Non-GST Summary"
+                                else -> "Tax Summary"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             when {
                                 isExportInvoice -> "Export • No GST"
+                                isNonGstSale -> "Non-GST • Excluded from GSTR"
                                 !effectiveOptions.showGst -> "No GST"
                                 liveTotals.isInterstate -> "Inter-State (IGST)"
                                 liveTotals.isIntraUt -> "Intra-UT (CGST + UTGST)"
@@ -803,7 +1019,8 @@ fun InvoiceEditorScreen(
                     HorizontalDivider()
                     SummaryLine("Subtotal", GstEngine.formatCurrency(liveTotals.subtotal, currency))
                     if (liveTotals.totalDiscount > 0) SummaryLine("Discount", "-${GstEngine.formatCurrency(liveTotals.totalDiscount, currency)}")
-                    if (!isExportInvoice) {
+                    if (liveTotals.shippingCharges > 0) SummaryLine("Shipping / Freight", GstEngine.formatCurrency(liveTotals.shippingCharges, currency))
+                    if (!isZeroTaxDoc) {
                         SummaryLine("Taxable Value", GstEngine.formatCurrency(liveTotals.taxableAmount, currency))
                         if (liveTotals.cgst > 0) SummaryLine("CGST", GstEngine.formatCurrency(liveTotals.cgst, currency))
                         if (liveTotals.sgst > 0) SummaryLine("SGST", GstEngine.formatCurrency(liveTotals.sgst, currency))
@@ -831,7 +1048,7 @@ fun InvoiceEditorScreen(
                             bold = true
                         )
                     }
-                    if (!isExportInvoice && liveTotals.tdsAmount > 0) {
+                    if (!isZeroTaxDoc && liveTotals.tdsAmount > 0) {
                         SummaryLine("Less TDS (${bill.options.tdsSection})", "-${GstEngine.formatCurrency(liveTotals.tdsAmount, currency)}")
                         SummaryLine("Net Receivable", GstEngine.formatCurrency(liveTotals.netReceivable, currency), bold = true)
                     }
@@ -842,7 +1059,7 @@ fun InvoiceEditorScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-                    if (!isExportInvoice) {
+                    if (!isZeroTaxDoc) {
                         liveTotals.warnings.forEach { warn ->
                             Text(warn, style = MaterialTheme.typography.bodySmall, color = StatusOverdue)
                         }
@@ -877,13 +1094,7 @@ fun InvoiceEditorScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
-                        val cleanedItems = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
-                        val toSave = bill.copy(
-                            items = cleanedItems,
-                            options = effectiveOptions,
-                            totals = liveTotals
-                        )
-                        viewModel.saveInvoice(toSave) { onDone() }
+                        viewModel.saveInvoice(buildBillForSave()) { onDone() }
                     },
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
@@ -897,13 +1108,7 @@ fun InvoiceEditorScreen(
                 }
                 FilledTonalButton(
                     onClick = {
-                        val cleanedItems = if (isExportInvoice) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items
-                        val toSave = bill.copy(
-                            items = cleanedItems,
-                            options = effectiveOptions,
-                            totals = liveTotals
-                        )
-                        viewModel.saveInvoice(toSave) { saved ->
+                        viewModel.saveInvoice(buildBillForSave()) { saved ->
                             runCatching {
                                 val file = InvoicePdfGenerator.generateInvoicePdf(context, saved, profile)
                                 InvoicePdfGenerator.shareFile(context, file, "application/pdf", "Share Invoice ${saved.invoiceNumber}")

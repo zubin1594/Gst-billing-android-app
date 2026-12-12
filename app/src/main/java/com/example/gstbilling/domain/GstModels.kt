@@ -20,7 +20,8 @@ enum class InvoiceType(
     COMPOSITION("composition", "Composition (Bill of Supply)", "COMP", "BILL OF SUPPLY", false, true, -1),
     CREDIT_NOTE("credit-note", "Credit Note", "CN", "CREDIT NOTE", true, false, 1),
     DELIVERY_CHALLAN("delivery-challan", "Delivery Challan", "DC", "DELIVERY CHALLAN", false, false, -1),
-    EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", false, true, -1);
+    EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", false, true, -1),
+    NON_GST_SALE("non-gst-sale", "Non-GST Sale", "NGST", "CASH MEMO / BILL", false, true, -1);
 
     companion object {
         fun fromKey(key: String?): InvoiceType =
@@ -91,6 +92,7 @@ data class InvoiceOptions(
     val invoiceDiscountValue: Double = 0.0,
     val invoiceDiscountType: String = "fixed", // "fixed" | "percent"
     val invoiceDiscountBeforeGst: Boolean = false,
+    val shippingCharges: Double = 0.0,
     val currency: String = "INR",
     val exchangeRate: Double = 1.0
 )
@@ -156,6 +158,7 @@ data class InvoiceTotals(
     val tdsAmount: Double = 0.0,
     val invoiceDiscountAmount: Double = 0.0,
     val billDiscountBeforeGst: Double = 0.0,
+    val shippingCharges: Double = 0.0,
     val roundOff: Double = 0.0,
     val total: Double = 0.0,
     val netReceivable: Double = 0.0,
@@ -169,6 +172,28 @@ data class InvoiceTotals(
     val warnings: List<String> = emptyList(),
     val lines: List<ComputedLine> = emptyList()
 )
+
+@Serializable
+enum class BillThemeColor(
+    val key: String,
+    val label: String,
+    val primaryHex: String,
+    val tintHex: String,
+    val waveAccentHex: String
+) {
+    NAVY("navy", "Navy Blue", "#1E325C", "#E8EEF9", "#C4635C"),
+    BLUE("blue", "Royal Blue", "#1D4ED8", "#DBEAFE", "#60A5FA"),
+    ORANGE("orange", "Orange", "#C2410C", "#FFEDD5", "#FB923C"),
+    RED("red", "Red", "#B91C1C", "#FEE2E2", "#F87171"),
+    BLACK("black", "Black", "#18181B", "#F1F5F9", "#71717A"),
+    EMERALD("emerald", "Emerald", "#065F46", "#D1FAE5", "#34D399"),
+    INDIGO("indigo", "Indigo", "#3730A3", "#E0E7FF", "#818CF8");
+
+    companion object {
+        fun fromKey(key: String?): BillThemeColor =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: NAVY
+    }
+}
 
 @Serializable
 data class BusinessProfile(
@@ -189,6 +214,9 @@ data class BusinessProfile(
     val termsDefault: String = "1. Goods once sold will not be taken back.\n2. Interest @ 18% p.a. will be charged if payment is not made within due date.\n3. Subject to local jurisdiction.",
     val isActive: Boolean = true,
     val logoBase64: String = "",
+    val signatureBase64: String = "",
+    val billThemeColor: String = "navy",
+    val bankOpeningBalance: Double = 0.0,
     val iecCode: String = "",
     val adCode: String = "",
     val swiftCode: String = ""
@@ -261,6 +289,8 @@ data class BillDocument(
     val notes: String = "",
     val terms: String = "",
     val stockApplied: Map<String, Double> = emptyMap(),
+    val createdByUserId: String = "",
+    val createdByUserName: String = "",
     val trashedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -369,6 +399,7 @@ data class CashBookEntry(
     val category: String = "",
     val note: String = "",
     val source: String = "manual", // manual, invoice, receipt, expense, purchase
+    val account: String = "cash",  // cash | bank
     val readOnly: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -397,6 +428,7 @@ data class RecurringTemplate(
 data class InvoiceNumberSettings(
     val format: String = "branded", // branded | sequential
     val brandPrefix: String = "",
+    val nonGstPrefix: String = "NGST",
     val separator: String = "/",    // / | - | #
     val showFinYear: Boolean = true,
     val startNumber: Int = 1,
@@ -471,6 +503,14 @@ data class UserPermissions(
 }
 
 @Serializable
+data class CommissionSlab(
+    val id: String = "",
+    val minAmount: Double = 0.0,
+    val maxAmount: Double? = null, // null = no upper cap
+    val percent: Double = 0.0
+)
+
+@Serializable
 data class AppUser(
     val id: String = "",
     val displayName: String = "",
@@ -479,6 +519,8 @@ data class AppUser(
     val passwordSalt: String = "",
     val role: UserRole = UserRole.USER,
     val permissions: UserPermissions = UserPermissions.defaultStaff(),
+    val commissionSlabs: List<CommissionSlab> = emptyList(),
+    val commissionMode: String = "flat_slab", // "flat_slab" | "progressive"
     val active: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

@@ -121,7 +121,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     val stockAlertSettings: StateFlow<StockAlertSettings> = repo.stockAlertSettingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StockAlertSettings())
 
-    // Unified Cash Book: manual cash entries + cash payments from invoices, expenses & purchases
+    // Unified Cash in Hand Book: manual cash entries + cash payments from invoices, expenses & purchases
     val cashBookEntries: StateFlow<List<CashBookEntry>> = combine(
         repo.manualCashEntriesFlow,
         bills,
@@ -129,28 +129,32 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         purchases,
         activeProfile
     ) { manual, billList, expList, purList, prof ->
-        val ownManual = manual.filter { it.profileId == prof.id || it.profileId.isBlank() }
+        val ownManual = manual.filter {
+            (it.profileId == prof.id || it.profileId.isBlank()) && it.account != "bank"
+        }
         val fromBills = billList
             .filter { it.status != "cancelled" }
             .flatMap { b ->
-                b.payments.filter { it.mode.equals("cash", ignoreCase = true) }.map { p ->
+                val fx = if (b.options.currency != "INR" && b.options.exchangeRate > 0) b.options.exchangeRate else 1.0
+                b.payments.filter { GstEngine.isCashMode(it.mode) }.map { p ->
                     CashBookEntry(
                         id = "billpay_${b.id}_${p.id}",
                         profileId = prof.id,
                         date = p.date.ifBlank { b.invoiceDate },
                         type = "in",
-                        amount = p.amount,
+                        amount = GstEngine.r2(p.amount * fx),
                         name = b.clientName.ifBlank { "Customer" },
-                        category = "Invoice ${b.invoiceNumber}",
+                        category = "Bill ${b.invoiceNumber}",
                         note = p.note,
                         source = "invoice",
+                        account = "cash",
                         readOnly = true,
                         createdAt = p.recordedAt
                     )
                 }
             }
         val fromExpenses = expList
-            .filter { it.paymentMode.equals("cash", ignoreCase = true) && it.paymentStatus != "unpaid" }
+            .filter { GstEngine.isCashMode(it.paymentMode) && it.paymentStatus != "unpaid" }
             .map { e ->
                 CashBookEntry(
                     id = "exppay_${e.id}",
@@ -162,12 +166,13 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                     category = e.category,
                     note = e.note,
                     source = "expense",
+                    account = "cash",
                     readOnly = true,
                     createdAt = e.createdAt
                 )
             }
         val fromPurchases = purList
-            .filter { it.paymentMode.equals("cash", ignoreCase = true) && it.paymentStatus != "Unpaid" }
+            .filter { GstEngine.isCashMode(it.paymentMode) && it.paymentStatus != "Unpaid" }
             .map { p ->
                 CashBookEntry(
                     id = "purpay_${p.id}",
@@ -179,6 +184,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                     category = "Purchase ${p.invoiceNumber}",
                     note = p.note,
                     source = "purchase",
+                    account = "cash",
                     readOnly = true,
                     createdAt = p.createdAt
                 )
@@ -186,6 +192,105 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         (ownManual + fromBills + fromExpenses + fromPurchases)
             .sortedWith(compareByDescending<CashBookEntry> { it.date }.thenByDescending { it.createdAt })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Unified Bank Book: Opening Balance + manual bank entries + Bank/UPI/Cheque/Card bill payments - bank expenses/salary/purchases
+    val bankBookEntries: StateFlow<List<CashBookEntry>> = combine(
+        repo.manualCashEntriesFlow,
+        bills,
+        expenses,
+        purchases,
+        activeProfile
+    ) { manual, billList, expList, purList, prof ->
+        val openingList = if (prof.bankOpeningBalance != 0.0) {
+            listOf(
+                CashBookEntry(
+                    id = "bank_opening_${prof.id}",
+                    profileId = prof.id,
+                    date = "0000-01-01",
+                    type = if (prof.bankOpeningBalance >= 0) "in" else "out",
+                    amount = kotlin.math.abs(prof.bankOpeningBalance),
+                    name = prof.bankName.ifBlank { "Bank Account" },
+                    category = "Opening Balance",
+                    note = "Configured in Business Settings",
+                    source = "opening",
+                    account = "bank",
+                    readOnly = true,
+                    createdAt = 0L
+                )
+            )
+        } else emptyList()
+
+        val ownManualBank = manual.filter {
+            (it.profileId == prof.id || it.profileId.isBlank()) && it.account == "bank"
+        }
+        val fromBills = billList
+            .filter { it.status != "cancelled" }
+            .flatMap { b ->
+                val fx = if (b.options.currency != "INR" && b.options.exchangeRate > 0) b.options.exchangeRate else 1.0
+                b.payments.filter { GstEngine.isBankMode(it.mode) }.map { p ->
+                    CashBookEntry(
+                        id = "bank_bill_${b.id}_${p.id}",
+                        profileId = prof.id,
+                        date = p.date.ifBlank { b.invoiceDate },
+                        type = "in",
+                        amount = GstEngine.r2(p.amount * fx),
+                        name = b.clientName.ifBlank { "Customer" },
+                        category = "${GstEngine.paymentModeLabel(p.mode)} • ${b.invoiceNumber}",
+                        note = p.note,
+                        source = "invoice",
+                        account = "bank",
+                        readOnly = true,
+                        createdAt = p.recordedAt
+                    )
+                }
+            }
+        val fromExpenses = expList
+            .filter { GstEngine.isBankMode(it.paymentMode) && it.paymentStatus != "unpaid" }
+            .map { e ->
+                CashBookEntry(
+                    id = "bank_exp_${e.id}",
+                    profileId = prof.id,
+                    date = e.date,
+                    type = "out",
+                    amount = if (e.paymentStatus == "partial" && e.paidAmount > 0) e.paidAmount else e.amount,
+                    name = e.vendorName.ifBlank { e.description },
+                    category = "${e.category} • ${GstEngine.paymentModeLabel(e.paymentMode)}",
+                    note = e.note,
+                    source = "expense",
+                    account = "bank",
+                    readOnly = true,
+                    createdAt = e.createdAt
+                )
+            }
+        val fromPurchases = purList
+            .filter { GstEngine.isBankMode(it.paymentMode) && it.paymentStatus != "Unpaid" }
+            .map { p ->
+                CashBookEntry(
+                    id = "bank_pur_${p.id}",
+                    profileId = prof.id,
+                    date = p.date,
+                    type = "out",
+                    amount = if (p.paymentStatus == "Partial" && p.paidAmount > 0) p.paidAmount else p.totalAmount,
+                    name = p.supplierName,
+                    category = "Purchase ${p.invoiceNumber} • ${GstEngine.paymentModeLabel(p.paymentMode)}",
+                    note = p.note,
+                    source = "purchase",
+                    account = "bank",
+                    readOnly = true,
+                    createdAt = p.createdAt
+                )
+            }
+        (ownManualBank + fromBills + fromExpenses + fromPurchases + openingList)
+            .sortedWith(compareByDescending<CashBookEntry> { it.date }.thenByDescending { it.createdAt })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cashBalance: StateFlow<Double> = cashBookEntries.map { list ->
+        GstEngine.r2(list.sumOf { if (it.type == "in") it.amount else -it.amount })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val bankBalance: StateFlow<Double> = bankBookEntries.map { list ->
+        GstEngine.r2(list.sumOf { if (it.type == "in") it.amount else -it.amount })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
     val attention: StateFlow<AttentionSummary> = combine(bills, products, recurring, stockAlertSettings) { bList, pList, rList, stockCfg ->
         val overdue = bList.count { it.status == "overdue" }
@@ -327,8 +432,10 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
             val today = GstEngine.localToday()
             val nextNo = repo.peekNextDocNumber(type.prefix, prof.id, type, today)
             val isExport = type == InvoiceType.EXPORT_INVOICE
+            val isNonGst = type == InvoiceType.NON_GST_SALE
+            val actor = currentUser.value
             val options = InvoiceOptions(
-                showGst = if (isExport) false else type.defaultShowGst,
+                showGst = if (isExport || isNonGst) false else type.defaultShowGst,
                 isLut = false,
                 currency = if (isExport) "USD" else "INR",
                 exchangeRate = if (isExport) 84.0 else 1.0
@@ -342,13 +449,13 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 dueDate = java.time.LocalDate.now().plusDays(if (isExport) 30 else 15).toString(),
                 clientId = prefillClient?.id.orEmpty(),
                 clientName = prefillClient?.name.orEmpty(),
-                clientGstin = if (isExport) "" else prefillClient?.gstin.orEmpty(),
+                clientGstin = if (isExport || isNonGst) "" else prefillClient?.gstin.orEmpty(),
                 clientState = if (isExport) "" else prefillClient?.state.orEmpty(),
                 clientCountry = if (isExport) "" else (prefillClient?.country?.ifBlank { "India" } ?: "India"),
                 clientAddress = prefillClient?.address.orEmpty(),
                 clientPhone = prefillClient?.phone.orEmpty(),
-                clientIsSez = if (isExport) false else (prefillClient?.isSez ?: false),
-                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = if (!isExport && type.defaultShowGst) 18.0 else 0.0)),
+                clientIsSez = if (isExport || isNonGst) false else (prefillClient?.isSez ?: false),
+                items = listOf(InvoiceLineItem(id = "line_1", quantity = 1.0, taxPercent = if (!isExport && !isNonGst && type.defaultShowGst) 18.0 else 0.0)),
                 packingList = if (isExport) listOf(PackingBoxItem(id = "box_1", boxNumber = "Box 1", packageType = "Box")) else emptyList(),
                 options = options,
                 orderDetails = InvoiceOrderDetails(
@@ -360,10 +467,16 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                     adCode = if (isExport) prof.adCode else "",
                     swiftCode = if (isExport) prof.swiftCode else ""
                 ),
-                terms = prof.termsDefault
+                terms = prof.termsDefault,
+                createdByUserId = actor?.id.orEmpty(),
+                createdByUserName = actor?.displayName.orEmpty()
             )
             onReady()
         }
+    }
+
+    fun startNewNonGstInvoice(onReady: () -> Unit = {}) {
+        startNewInvoice(type = InvoiceType.NON_GST_SALE, onReady = onReady)
     }
 
     fun startNewExportInvoice(onReady: () -> Unit = {}) {
@@ -372,6 +485,7 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
             val prof = activeProfile.value
             val today = GstEngine.localToday()
             val type = InvoiceType.EXPORT_INVOICE
+            val actor = currentUser.value
             val nextNo = repo.peekNextDocNumber(type.prefix, prof.id, type, today)
             val options = InvoiceOptions(
                 showGst = false,
@@ -403,7 +517,9 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                     adCode = prof.adCode,
                     swiftCode = prof.swiftCode
                 ),
-                terms = prof.termsDefault
+                terms = prof.termsDefault,
+                createdByUserId = actor?.id.orEmpty(),
+                createdByUserName = actor?.displayName.orEmpty()
             )
             onReady()
         }
@@ -421,6 +537,8 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
             val prof = activeProfile.value
             val targetType = convertTo ?: InvoiceType.fromKey(bill.invoiceType)
             val isExport = targetType == InvoiceType.EXPORT_INVOICE
+            val isNonGst = targetType == InvoiceType.NON_GST_SALE
+            val actor = currentUser.value
             val today = GstEngine.localToday()
             val nextNo = repo.peekNextDocNumber(targetType.prefix, prof.id, targetType, today)
             _editingBill.value = bill.copy(
@@ -432,10 +550,12 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 payments = emptyList(),
                 paidAmount = 0.0,
                 stockApplied = emptyMap(),
-                clientGstin = if (isExport) "" else bill.clientGstin,
+                clientGstin = if (isExport || isNonGst) "" else bill.clientGstin,
                 clientState = if (isExport) "" else bill.clientState,
-                items = if (isExport) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
-                options = bill.options.copy(showGst = if (isExport) false else targetType.defaultShowGst, isLut = false)
+                items = if (isExport || isNonGst) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
+                options = bill.options.copy(showGst = if (isExport || isNonGst) false else targetType.defaultShowGst, isLut = false),
+                createdByUserId = actor?.id.orEmpty(),
+                createdByUserName = actor?.displayName.orEmpty()
             )
             onReady()
         }
@@ -448,29 +568,35 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         viewModelScope.launch {
             val type = InvoiceType.fromKey(bill.invoiceType)
             val isExport = type == InvoiceType.EXPORT_INVOICE
+            val isNonGst = type == InvoiceType.NON_GST_SALE
             val prof = activeProfile.value
-            val sanitizedBill = if (isExport) {
-                val zeroItems = bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) }
-                val cleanOpts = bill.options.copy(showGst = false, isLut = false, showCess = false, reverseCharge = false)
+            val actor = currentUser.value
+            val stamped = bill.copy(
+                createdByUserId = bill.createdByUserId.ifBlank { actor?.id.orEmpty() },
+                createdByUserName = bill.createdByUserName.ifBlank { actor?.displayName.orEmpty() }
+            )
+            val sanitizedBill = if (isExport || isNonGst) {
+                val zeroItems = stamped.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) }
+                val cleanOpts = stamped.options.copy(showGst = false, isLut = false, showCess = false, reverseCharge = false)
                 val totals = GstEngine.computeInvoiceTotals(
                     items = zeroItems,
                     profile = prof,
-                    clientState = "",
+                    clientState = if (isExport) "" else stamped.clientState,
                     clientGstin = "",
-                    clientCountry = bill.orderDetails.countryOfDestination.ifBlank { bill.clientCountry },
+                    clientCountry = if (isExport) stamped.orderDetails.countryOfDestination.ifBlank { stamped.clientCountry } else stamped.clientCountry,
                     clientIsSez = false,
-                    placeOfSupply = "",
+                    placeOfSupply = if (isExport) "" else stamped.orderDetails.placeOfSupply,
                     options = cleanOpts
                 )
-                bill.copy(
+                stamped.copy(
                     clientGstin = "",
-                    clientState = "",
+                    clientState = if (isExport) "" else stamped.clientState,
                     clientIsSez = false,
                     items = zeroItems,
                     options = cleanOpts,
                     totals = totals
                 )
-            } else bill
+            } else stamped
 
             val finalNo = if (isNew) {
                 val peeked = repo.peekNextDocNumber(type.prefix, prof.id, type, sanitizedBill.invoiceDate)

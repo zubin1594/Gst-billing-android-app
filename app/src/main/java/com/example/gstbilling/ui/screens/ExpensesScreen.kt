@@ -1,6 +1,7 @@
 package com.example.gstbilling.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,19 +30,35 @@ import com.example.gstbilling.ui.theme.StatusPaid
 @Composable
 fun ExpensesScreen(viewModel: BillingViewModel) {
     val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val bankBalance by viewModel.bankBalance.collectAsStateWithLifecycle()
+    val perms by viewModel.currentPermissions.collectAsStateWithLifecycle()
+
     var search by remember { mutableStateOf("") }
+    var filterChip by remember { mutableStateOf("all") } // all, salary, bank, cash
     var editing by remember { mutableStateOf<ExpenseRecord?>(null) }
 
     val totalAmt = remember(expenses) { expenses.sumOf { it.amount } }
-    val totalGst = remember(expenses) { expenses.sumOf { it.gstAmount } }
+    val bankDeducted = remember(expenses) {
+        GstEngine.r2(
+            expenses.filter { GstEngine.isBankMode(it.paymentMode) && it.paymentStatus != "unpaid" }
+                .sumOf { if (it.paymentStatus == "partial" && it.paidAmount > 0) it.paidAmount else it.amount }
+        )
+    }
 
-    val filtered = remember(expenses, search) {
+    val filtered = remember(expenses, search, filterChip) {
         val q = search.trim().lowercase()
-        if (q.isEmpty()) expenses
-        else expenses.filter {
-            it.description.lowercase().contains(q) ||
-                it.category.lowercase().contains(q) ||
-                it.vendorName.lowercase().contains(q)
+        expenses.filter { e ->
+            val matchFilter = when (filterChip) {
+                "salary" -> e.category.contains("Salary", ignoreCase = true) || e.category.contains("Wages", ignoreCase = true)
+                "bank" -> GstEngine.isBankMode(e.paymentMode)
+                "cash" -> GstEngine.isCashMode(e.paymentMode)
+                else -> true
+            }
+            val matchQ = q.isEmpty() ||
+                e.description.lowercase().contains(q) ||
+                e.category.lowercase().contains(q) ||
+                e.vendorName.lowercase().contains(q)
+            matchFilter && matchQ
         }
     }
 
@@ -49,7 +66,7 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -63,29 +80,47 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
                     modifier = Modifier.weight(1f)
                 )
                 StatKpiCard(
-                    label = "GST Paid (ITC)",
-                    value = GstEngine.formatCurrency(totalGst),
-                    accentColor = StatusPaid,
-                    icon = Icons.Default.Receipt,
+                    label = if (perms.canViewCashAndBank) "Live Bank Balance" else "Bank Expenses",
+                    value = GstEngine.formatCurrency(if (perms.canViewCashAndBank) bankBalance else bankDeducted),
+                    subtitle = "Bank spent: ${GstEngine.formatCurrency(bankDeducted)}",
+                    accentColor = if (bankBalance >= 0) StatusPaid else StatusOverdue,
+                    icon = Icons.Default.AccountBalance,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SearchBarField(
-                    query = search,
-                    onQueryChange = { search = it },
-                    placeholder = "Search expense, category, vendor...",
-                    modifier = Modifier.weight(1f),
-                    tag = "expenses_search"
-                )
-                FilledIconButton(
-                    onClick = { editing = ExpenseRecord(date = GstEngine.localToday()) },
-                    modifier = Modifier.size(52.dp).testTag("add_expense_button")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SearchBarField(
+                        query = search,
+                        onQueryChange = { search = it },
+                        placeholder = "Search expense, salary, category, vendor...",
+                        modifier = Modifier.weight(1f),
+                        tag = "expenses_search"
+                    )
+                    FilledIconButton(
+                        onClick = { editing = ExpenseRecord(date = GstEngine.localToday(), paymentMode = "Bank Transfer") },
+                        modifier = Modifier.size(52.dp).testTag("add_expense_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Expense")
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add Expense")
+                    listOf("all" to "All", "salary" to "Salary & Wages", "bank" to "Paid via Bank", "cash" to "Paid via Cash").forEach { (k, label) ->
+                        FilterChip(
+                            selected = filterChip == k,
+                            onClick = { filterChip = k },
+                            shape = RoundedCornerShape(50),
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
         }
@@ -95,17 +130,18 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
                 EmptyStateCard(
                     icon = Icons.Default.AccountBalanceWallet,
                     title = "No expenses tracked yet",
-                    subtitle = "Log office rent, utilities, software, travel, and vendor bills for Profit & Loss and GSTR-3B ITC.",
-                    actionLabel = "Add Expense",
-                    onAction = { editing = ExpenseRecord(date = GstEngine.localToday()) }
+                    subtitle = "Log salaries, office rent, utilities, and other expenses via Cash or Bank. Bank expenses automatically deduct from Bank Balance.",
+                    actionLabel = "Add Expense / Salary",
+                    onAction = { editing = ExpenseRecord(date = GstEngine.localToday(), paymentMode = "Bank Transfer") }
                 )
             }
         } else {
             items(filtered, key = { it.id }) { exp ->
+                val isBank = GstEngine.isBankMode(exp.paymentMode)
                 Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -113,16 +149,30 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(exp.description.ifBlank { exp.category }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${exp.category} • ${GstEngine.formatDisplayDate(exp.date)} • ${exp.paymentMode}",
+                                    "${exp.category} • ${GstEngine.formatDisplayDate(exp.date)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    CrmPillBadge(
+                                        text = if (isBank) "Bank (${exp.paymentMode})" else "Cash",
+                                        icon = if (isBank) Icons.Default.AccountBalance else Icons.Default.Payments,
+                                        containerColor = if (isBank) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = if (isBank) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                                 if (exp.vendorName.isNotBlank()) {
-                                    Text("Vendor: ${exp.vendorName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("Vendor / Staff: ${exp.vendorName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(GstEngine.formatCurrency(exp.amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                if (exp.paymentStatus == "partial" && exp.paidAmount > 0) {
+                                    Text("Paid: ${GstEngine.formatCurrency(exp.paidAmount)}", style = MaterialTheme.typography.labelSmall, color = StatusPaid)
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 StatusPill(status = exp.paymentStatus)
                             }
                         }
@@ -170,17 +220,29 @@ private fun ExpenseFormDialog(
     var gstText by remember { mutableStateOf(if (initial.gstAmount > 0) initial.gstAmount.toString() else "") }
     var interstate by remember { mutableStateOf(initial.interstate) }
     var vendorName by remember { mutableStateOf(initial.vendorName) }
+
+    val initialIsCash = GstEngine.isCashMode(initial.paymentMode)
+    var payAccount by remember { mutableStateOf(if (initialIsCash) "cash" else "bank") }
     var paymentMode by remember { mutableStateOf(initial.paymentMode.ifBlank { "Bank Transfer" }) }
     var paymentStatus by remember { mutableStateOf(initial.paymentStatus) }
+    var paidAmountText by remember { mutableStateOf(if (initial.paidAmount > 0) initial.paidAmount.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Expense" else "Edit Expense") },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text(if (initial.id.isBlank()) "Add Expense / Salary" else "Edit Expense", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (e.g. Staff Salary, Rent) *") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 DropdownSelector(
-                    label = "Category",
+                    label = "Category (Salary, Rent, Other)",
                     selectedLabel = category,
                     options = GstEngine.EXPENSE_CATEGORIES.map { it.first to it.first },
                     onSelect = { category = it }
@@ -192,6 +254,7 @@ private fun ExpenseFormDialog(
                         label = { Text("Total Amount *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -200,38 +263,102 @@ private fun ExpenseFormDialog(
                         label = { Text("GST Included") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = vendorName, onValueChange = { vendorName = it }, label = { Text("Vendor") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = vendorName, onValueChange = { vendorName = it }, label = { Text("Vendor / Staff") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Text("Paid From Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = payAccount == "bank",
+                        onClick = {
+                            payAccount = "bank"
+                            if (GstEngine.isCashMode(paymentMode)) paymentMode = "Bank Transfer"
+                        },
+                        shape = RoundedCornerShape(50),
+                        leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Bank Account") },
+                        modifier = Modifier.weight(1f).testTag("expense_account_bank")
+                    )
+                    FilterChip(
+                        selected = payAccount == "cash",
+                        onClick = {
+                            payAccount = "cash"
+                            paymentMode = "Cash"
+                        },
+                        shape = RoundedCornerShape(50),
+                        leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Cash") },
+                        modifier = Modifier.weight(1f).testTag("expense_account_cash")
+                    )
+                }
+
+                if (payAccount == "bank") {
                     DropdownSelector(
-                        label = "Paid Via",
+                        label = "Bank Payment Mode",
                         selectedLabel = paymentMode,
-                        options = GstEngine.PAYMENT_MODES.map { it.second to it.second },
-                        onSelect = { paymentMode = it },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DropdownSelector(
-                        label = "Status",
-                        selectedLabel = paymentStatus.replaceFirstChar { it.uppercase() },
-                        options = listOf("paid" to "Paid", "unpaid" to "Unpaid", "partial" to "Partial"),
-                        onSelect = { paymentStatus = it },
-                        modifier = Modifier.weight(1f)
+                        options = GstEngine.PAYMENT_MODES.filter { it.first != "cash" }.map { it.second to it.second },
+                        onSelect = { paymentMode = it }
                     )
                 }
-                FilterChip(selected = interstate, onClick = { interstate = !interstate }, label = { Text("Inter-state GST (IGST ITC)") })
+
+                DropdownSelector(
+                    label = "Payment Status",
+                    selectedLabel = paymentStatus.replaceFirstChar { it.uppercase() },
+                    options = listOf("paid" to "Paid (Full)", "partial" to "Partially Paid", "unpaid" to "Unpaid"),
+                    onSelect = { paymentStatus = it }
+                )
+
+                if (paymentStatus == "partial") {
+                    OutlinedTextField(
+                        value = paidAmountText,
+                        onValueChange = { paidAmountText = it },
+                        label = { Text("Amount Paid Now (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (paymentStatus != "unpaid") {
+                    Text(
+                        text = if (payAccount == "bank") {
+                            "✓ Automatically deducts from Bank Balance."
+                        } else {
+                            "✓ Automatically deducts from Cash in Hand."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusPaid
+                    )
+                }
+
+                FilterChip(
+                    selected = interstate,
+                    onClick = { interstate = !interstate },
+                    shape = RoundedCornerShape(50),
+                    label = { Text("Inter-state GST (IGST ITC)") }
+                )
             }
         },
         confirmButton = {
             Button(
+                shape = RoundedCornerShape(50),
                 onClick = {
                     val amt = amountText.toDoubleOrNull() ?: 0.0
                     if (description.isNotBlank() && amt > 0) {
                         val head = GstEngine.EXPENSE_CATEGORIES.firstOrNull { it.first == category }?.second ?: "business"
+                        val finalMode = if (payAccount == "cash") "Cash" else paymentMode.ifBlank { "Bank Transfer" }
+                        val finalPaid = when (paymentStatus) {
+                            "paid" -> amt
+                            "partial" -> (paidAmountText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, amt)
+                            else -> 0.0
+                        }
                         onSave(
                             initial.copy(
                                 date = date,
@@ -242,9 +369,9 @@ private fun ExpenseFormDialog(
                                 gstAmount = gstText.toDoubleOrNull() ?: 0.0,
                                 interstate = interstate,
                                 vendorName = vendorName.trim(),
-                                paymentMode = paymentMode,
+                                paymentMode = finalMode,
                                 paymentStatus = paymentStatus,
-                                paidAmount = if (paymentStatus == "paid") amt else 0.0
+                                paidAmount = finalPaid
                             )
                         )
                     }

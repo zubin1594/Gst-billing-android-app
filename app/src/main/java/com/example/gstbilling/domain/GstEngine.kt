@@ -38,6 +38,10 @@ object GstEngine {
         PAYMENT_MODES.firstOrNull { it.first.equals(mode, ignoreCase = true) || it.second.equals(mode, ignoreCase = true) }?.second
             ?: mode.ifBlank { "Other" }
 
+    fun isCashMode(mode: String?): Boolean = mode?.trim().equals("cash", ignoreCase = true)
+
+    fun isBankMode(mode: String?): Boolean = !mode.isNullOrBlank() && !isCashMode(mode)
+
     val EXPENSE_CATEGORIES = listOf(
         "Office Rent" to "business",
         "Utilities" to "business",
@@ -490,7 +494,8 @@ object GstEngine {
             }
         }
 
-        val totalBeforeRound = r2(preInvDiscTotal - invoiceDiscountAmount)
+        val shippingCharges = r2(nonNeg(options.shippingCharges))
+        val totalBeforeRound = r2(preInvDiscTotal - invoiceDiscountAmount + shippingCharges)
         val roundOff = if (options.showRoundOff) r2(totalBeforeRound.roundToLong().toDouble() - totalBeforeRound) else 0.0
         val total = r2(totalBeforeRound + roundOff)
 
@@ -513,6 +518,7 @@ object GstEngine {
             tdsAmount = tdsAmount,
             invoiceDiscountAmount = invoiceDiscountAmount,
             billDiscountBeforeGst = billDiscountBeforeGst,
+            shippingCharges = shippingCharges,
             roundOff = roundOff,
             total = total,
             netReceivable = r2(total - tdsAmount),
@@ -588,12 +594,68 @@ object GstEngine {
         val fy = getFinancialYearLabel(d)
         val sep = settings.separator.ifBlank { "/" }
         val padded = next.toString().padStart(settings.padDigits.coerceIn(1, 8), '0')
-        val prefix = if (settings.format == "branded" && settings.brandPrefix.isNotBlank()) {
-            settings.brandPrefix.trim().uppercase(Locale.ENGLISH)
-        } else {
-            typePrefix
+        val prefix = when {
+            typePrefix.equals(InvoiceType.NON_GST_SALE.prefix, ignoreCase = true) ->
+                settings.nonGstPrefix.trim().ifBlank { "NGST" }.uppercase(Locale.ENGLISH)
+            settings.format == "branded" && settings.brandPrefix.isNotBlank() ->
+                settings.brandPrefix.trim().uppercase(Locale.ENGLISH)
+            else -> typePrefix
         }
         return if (settings.showFinYear) "$prefix$sep$fy$sep$padded" else "$prefix$sep$padded"
+    }
+
+    // ---- Staff Monthly Commission Calculator (Net Sales excl. GST & Shipping) ----
+    data class StaffCommissionResult(
+        val netSalesExclGstAndShipping: Double,
+        val billCount: Int,
+        val appliedPercent: Double,
+        val commissionAmount: Double,
+        val matchedSlabLabel: String
+    )
+
+    fun netSalesForCommission(bill: BillDocument): Double {
+        val sign = salesSign(bill)
+        if (sign == 0) return 0.0
+        val fx = if (bill.options.currency != "INR" && bill.options.exchangeRate > 0) bill.options.exchangeRate else 1.0
+        // taxableAmount already excludes GST and excludes shippingCharges; subtract post-GST bill discount if any
+        val base = max(0.0, bill.totals.taxableAmount - bill.totals.invoiceDiscountAmount)
+        return r2(sign * base * fx)
+    }
+
+    fun computeStaffCommission(
+        netSales: Double,
+        billCount: Int,
+        slabs: List<CommissionSlab>,
+        mode: String = "flat_slab"
+    ): StaffCommissionResult {
+        val cleanSales = r2(max(0.0, netSales))
+        if (cleanSales <= 0.0 || slabs.isEmpty()) {
+            return StaffCommissionResult(cleanSales, billCount, 0.0, 0.0, if (slabs.isEmpty()) "No slabs set" else "No sales")
+        }
+        val sorted = slabs.sortedBy { it.minAmount }
+        return if (mode == "progressive") {
+            var totalComm = 0.0
+            for (slab in sorted) {
+                if (cleanSales <= slab.minAmount) continue
+                val upper = slab.maxAmount ?: Double.POSITIVE_INFINITY
+                val slice = max(0.0, min(cleanSales, upper) - slab.minAmount)
+                totalComm += slice * slab.percent / 100.0
+            }
+            val rounded = r2(totalComm)
+            val effPct = if (cleanSales > 0.0) r2(rounded * 100.0 / cleanSales) else 0.0
+            StaffCommissionResult(cleanSales, billCount, effPct, rounded, "Tiered (${effPct}% eff.)")
+        } else {
+            val matched = sorted.lastOrNull { slab ->
+                cleanSales >= slab.minAmount && (slab.maxAmount == null || cleanSales <= slab.maxAmount)
+            } ?: sorted.lastOrNull { cleanSales >= it.minAmount }
+            if (matched == null) {
+                StaffCommissionResult(cleanSales, billCount, 0.0, 0.0, "Below min slab")
+            } else {
+                val comm = r2(cleanSales * matched.percent / 100.0)
+                val maxTxt = matched.maxAmount?.let { formatCurrency(it) } ?: "Above"
+                StaffCommissionResult(cleanSales, billCount, matched.percent, comm, "${formatCurrency(matched.minAmount)} – $maxTxt @ ${matched.percent}%")
+            }
+        }
     }
 
     // ---- GSTR-3B Section 49(5) & Rule 88A ITC Set-Off ----
@@ -682,8 +744,10 @@ object GstEngine {
     )
 
     fun buildGstr1Summary(bills: List<BillDocument>): Gstr1Summary {
+        // Strictly exclude Non-GST Sales (NON_GST_SALE) and non-GST bills from GSTR-1
         val active = bills.filter {
             it.trashedAt == null && it.status != "cancelled" &&
+                it.invoiceType != InvoiceType.NON_GST_SALE.key &&
                 (it.invoiceType == InvoiceType.TAX_INVOICE.key ||
                     it.invoiceType == InvoiceType.EXPORT_INVOICE.key ||
                     it.invoiceType == InvoiceType.CREDIT_NOTE.key)

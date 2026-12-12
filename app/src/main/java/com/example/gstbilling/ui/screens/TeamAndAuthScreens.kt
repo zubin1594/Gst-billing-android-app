@@ -23,15 +23,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gstbilling.domain.AppUser
+import com.example.gstbilling.domain.CommissionSlab
+import com.example.gstbilling.domain.GstEngine
 import com.example.gstbilling.domain.UserPermissions
 import com.example.gstbilling.domain.UserRole
 import com.example.gstbilling.ui.BillingViewModel
 import com.example.gstbilling.ui.components.CrmGlassBackdrop
 import com.example.gstbilling.ui.components.CrmPillBadge
+import com.example.gstbilling.ui.components.DropdownSelector
 import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
 import com.example.gstbilling.ui.theme.StatusPartial
+import java.util.UUID
 
 @Composable
 fun LoginGateScreen(viewModel: BillingViewModel) {
@@ -218,8 +222,12 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
 @Composable
 fun TeamUsersScreen(viewModel: BillingViewModel) {
     val users by viewModel.users.collectAsStateWithLifecycle()
+    val bills by viewModel.bills.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+
+    val monthOptions = remember { GstEngine.getMonthOptions(12).map { it.value to it.label } }
+    var selectedMonth by remember { mutableStateOf(monthOptions.firstOrNull()?.first ?: GstEngine.localToday().take(7)) }
 
     var editingUser by remember { mutableStateOf<AppUser?>(null) }
     var isCreating by remember { mutableStateOf(false) }
@@ -352,6 +360,98 @@ fun TeamUsersScreen(viewModel: BillingViewModel) {
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
+                }
+            }
+        }
+
+        // Admin-Only Monthly Staff Commission Calculator (Net Sales excl. GST & Shipping)
+        item {
+            val monthLabel = monthOptions.firstOrNull { it.first == selectedMonth }?.second ?: selectedMonth
+            val monthSalesBills = remember(bills, selectedMonth) {
+                bills.filter { b ->
+                    b.invoiceDate.startsWith(selectedMonth) && GstEngine.salesSign(b) != 0
+                }
+            }
+            val commissionRows = remember(users, monthSalesBills) {
+                users.map { u ->
+                    val uBills = monthSalesBills.filter { b ->
+                        (b.createdByUserId.isNotBlank() && b.createdByUserId == u.id) ||
+                            (b.createdByUserId.isBlank() && b.createdByUserName.equals(u.displayName, ignoreCase = true))
+                    }
+                    val netSales = GstEngine.r2(
+                        uBills.sumOf { b -> GstEngine.netSalesForCommission(b) }
+                    ).coerceAtLeast(0.0)
+                    val calc = GstEngine.computeStaffCommission(
+                        netSales = netSales,
+                        billCount = uBills.size,
+                        slabs = u.commissionSlabs,
+                        mode = u.commissionMode
+                    )
+                    u to calc
+                }
+            }
+            val totalTeamNetSales = GstEngine.r2(commissionRows.sumOf { it.second.netSalesExclGstAndShipping })
+            val totalTeamCommission = GstEngine.r2(commissionRows.sumOf { it.second.commissionAmount })
+
+            SectionCard(
+                title = "Monthly Staff Commission (Admin Only)",
+                subtitle = "Calculated on Net Sales (excluding GST & shipping) using each staff member's slab rates."
+            ) {
+                DropdownSelector(
+                    label = "Commission Month",
+                    selectedLabel = monthLabel,
+                    options = monthOptions,
+                    onSelect = { selectedMonth = it }
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Team Net Sales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(GstEngine.formatCurrency(totalTeamNetSales), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Total Commission Payable", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(GstEngine.formatCurrency(totalTeamCommission), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StatusPaid)
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                commissionRows.forEach { (u, calc) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(u.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${calc.billCount} bill(s) • Net Sales: ${GstEngine.formatCurrency(calc.netSalesExclGstAndShipping)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                if (u.commissionSlabs.isEmpty()) "No slabs set — tap user below to configure" else calc.matchedSlabLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (u.commissionSlabs.isEmpty()) StatusPartial else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                GstEngine.formatCurrency(calc.commissionAmount),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (calc.commissionAmount > 0) StatusPaid else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (calc.appliedPercent > 0) {
+                                Text("${String.format("%.1f", calc.appliedPercent)}%", style = MaterialTheme.typography.labelSmall, color = StatusPaid)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -491,11 +591,23 @@ private fun UserRowCard(
                 }
             }
 
+            if (user.commissionSlabs.isNotEmpty()) {
+                val slabText = user.commissionSlabs.sortedBy { it.minAmount }.joinToString(" • ") { s ->
+                    val maxStr = s.maxAmount?.let { "₹${it.toLong()}" } ?: "+"
+                    "₹${s.minAmount.toLong()}–$maxStr: ${s.percent}%"
+                }
+                Text(
+                    "Commission Slabs: $slabText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onEdit) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Edit & Permissions")
+                    Text("Edit, Permissions & Slabs")
                 }
                 if (canDelete) {
                     TextButton(
@@ -525,6 +637,8 @@ private fun UserEditorDialog(
     var role by remember(initialUser.id) { mutableStateOf(initialUser.role) }
     var active by remember(initialUser.id) { mutableStateOf(initialUser.active) }
     var perms by remember(initialUser.id) { mutableStateOf(initialUser.permissions) }
+    var commissionMode by remember(initialUser.id) { mutableStateOf(initialUser.commissionMode.ifBlank { "flat_slab" }) }
+    var slabs by remember(initialUser.id) { mutableStateOf(initialUser.commissionSlabs) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -587,6 +701,118 @@ private fun UserEditorDialog(
 
                 PermissionSwitchRow("Account Active", active) { active = it }
 
+                // Sales Commission Slabs Section (Visible & Editable by Admin)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Commission Slabs (Net Sales)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(
+                        onClick = {
+                            slabs = listOf(
+                                CommissionSlab("s1", 0.0, 100000.0, 1.0),
+                                CommissionSlab("s2", 100000.0, 250000.0, 2.0),
+                                CommissionSlab("s3", 250000.0, null, 3.0)
+                            )
+                        }
+                    ) { Text("Preset") }
+                }
+                Text(
+                    "Monthly commission on Net Sales (excluding GST & shipping). Shown to Admins only.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = commissionMode == "flat_slab",
+                        onClick = { commissionMode = "flat_slab" },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Flat Slab %") }
+                    )
+                    FilterChip(
+                        selected = commissionMode == "tiered",
+                        onClick = { commissionMode = "tiered" },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Tiered Progressive") }
+                    )
+                }
+
+                slabs.forEachIndexed { idx, slab ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (slab.minAmount == 0.0) "0" else slab.minAmount.toLong().toString(),
+                            onValueChange = { v ->
+                                val list = slabs.toMutableList()
+                                list[idx] = slab.copy(minAmount = v.toDoubleOrNull() ?: 0.0)
+                                slabs = list
+                            },
+                            label = { Text("Min ₹") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = slab.maxAmount?.toLong()?.toString().orEmpty(),
+                            onValueChange = { v ->
+                                val list = slabs.toMutableList()
+                                list[idx] = slab.copy(maxAmount = v.toDoubleOrNull())
+                                slabs = list
+                            },
+                            label = { Text("Max ₹") },
+                            placeholder = { Text("∞") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = if (slab.percent == 0.0) "" else slab.percent.toString(),
+                            onValueChange = { v ->
+                                val list = slabs.toMutableList()
+                                list[idx] = slab.copy(percent = v.toDoubleOrNull() ?: 0.0)
+                                slabs = list
+                            },
+                            label = { Text("%") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(0.75f)
+                        )
+                        IconButton(onClick = { slabs = slabs.filterIndexed { i, _ -> i != idx } }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Remove slab", tint = StatusOverdue)
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val lastMax = slabs.lastOrNull()?.maxAmount ?: 0.0
+                        slabs = slabs + CommissionSlab(
+                            id = "slab_${UUID.randomUUID().toString().take(6)}",
+                            minAmount = lastMax,
+                            maxAmount = null,
+                            percent = 2.0
+                        )
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth().testTag("add_commission_slab_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Commission Slab")
+                }
+
                 if (role == UserRole.USER) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Text(
@@ -628,7 +854,9 @@ private fun UserEditorDialog(
                         username = username.trim().lowercase(),
                         role = role,
                         active = active,
-                        permissions = if (role == UserRole.ADMIN) UserPermissions.fullAdmin() else perms
+                        permissions = if (role == UserRole.ADMIN) UserPermissions.fullAdmin() else perms,
+                        commissionSlabs = slabs.sortedBy { it.minAmount },
+                        commissionMode = commissionMode
                     )
                     onSave(updated, password.takeIf { it.isNotBlank() })
                 },

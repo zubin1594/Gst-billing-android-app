@@ -248,10 +248,11 @@ object ReportEngine {
         val receivables = GstEngine.r2(billsUpTo.filter { GstEngine.salesSign(it) > 0 }.sumOf { (inrAmount(it, GstEngine.amountDue(it)) - inrAmount(it, it.paidAmount)).coerceAtLeast(0.0) })
         val payables = GstEngine.r2(purchasesUpTo.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0.0) } + expensesUpTo.filter { it.paymentStatus != "paid" }.sumOf { (it.amount - it.paidAmount).coerceAtLeast(0.0) })
         val closingStock = GstEngine.r2(input.products.filter { it.kind != "service" && it.stock != null }.sumOf { (it.stock ?: 0.0) * (if (it.purchasePrice > 0) it.purchasePrice else it.sellingPrice) })
-        val cashBal = GstEngine.r2(input.cashEntries.filter { input.toDate.isBlank() || it.date <= input.toDate }.sumOf { if (it.type == "in") it.amount else -it.amount })
-        val bankIn = billsUpTo.flatMap { b -> b.payments.filter { !it.mode.equals("cash", true) }.map { inrAmount(b, it.amount) } }.sum()
-        val bankOut = purchasesUpTo.filter { !it.paymentMode.equals("cash", true) }.sumOf { it.paidAmount } + expensesUpTo.filter { !it.paymentMode.equals("cash", true) && it.paymentStatus != "unpaid" }.sumOf { if (it.paymentStatus == "partial" && it.paidAmount > 0) it.paidAmount else it.amount }
-        val bankBal = GstEngine.r2(bankIn - bankOut)
+        val cashBal = GstEngine.r2(input.cashEntries.filter { it.account != "bank" && (input.toDate.isBlank() || it.date <= input.toDate) }.sumOf { if (it.type == "in") it.amount else -it.amount })
+        val manualBankNet = input.cashEntries.filter { !it.readOnly && it.account == "bank" && (input.toDate.isBlank() || it.date <= input.toDate) }.sumOf { if (it.type == "in") it.amount else -it.amount }
+        val bankIn = billsUpTo.flatMap { b -> b.payments.filter { GstEngine.isBankMode(it.mode) }.map { inrAmount(b, it.amount) } }.sum()
+        val bankOut = purchasesUpTo.filter { GstEngine.isBankMode(it.paymentMode) }.sumOf { it.paidAmount } + expensesUpTo.filter { GstEngine.isBankMode(it.paymentMode) && it.paymentStatus != "unpaid" }.sumOf { if (it.paymentStatus == "partial" && it.paidAmount > 0) it.paidAmount else it.amount }
+        val bankBal = GstEngine.r2(input.profile.bankOpeningBalance + manualBankNet + bankIn - bankOut)
         val tdsReceivable = GstEngine.r2(billsUpTo.sumOf { inrAmount(it, it.totals.tdsAmount) })
         val tcsReceivable = GstEngine.r2(purchasesUpTo.sumOf { it.tcsAmount })
         val outputGst = GstEngine.r2(billsUpTo.sumOf { GstEngine.salesSign(it) * inrAmount(it, it.totals.totalTaxAmount) })
@@ -424,23 +425,31 @@ object ReportEngine {
         val rowsRaw = mutableListOf<BankRow>()
 
         input.bills.filter { it.status != "cancelled" }.forEach { b ->
-            b.payments.filter { !it.mode.equals("cash", true) && inRange(it.date.ifBlank { b.invoiceDate }, input.fromDate, input.toDate) }.forEach { p ->
+            b.payments.filter { GstEngine.isBankMode(it.mode) && inRange(it.date.ifBlank { b.invoiceDate }, input.fromDate, input.toDate) }.forEach { p ->
                 rowsRaw += BankRow(p.date.ifBlank { b.invoiceDate }, GstEngine.paymentModeLabel(p.mode), p.receiptNo.ifBlank { b.invoiceNumber }, b.clientName, inrAmount(b, p.amount), 0.0)
             }
         }
-        input.purchases.filter { !it.paymentMode.equals("cash", true) && it.paidAmount > 0 && inRange(it.date, input.fromDate, input.toDate) }.forEach { p ->
+        input.purchases.filter { GstEngine.isBankMode(it.paymentMode) && it.paidAmount > 0 && inRange(it.date, input.fromDate, input.toDate) }.forEach { p ->
             rowsRaw += BankRow(p.date, GstEngine.paymentModeLabel(p.paymentMode), p.invoiceNumber.ifBlank { "PUR" }, p.supplierName, 0.0, p.paidAmount)
         }
-        input.expenses.filter { !it.paymentMode.equals("cash", true) && it.paymentStatus != "unpaid" && inRange(it.date, input.fromDate, input.toDate) }.forEach { e ->
+        input.expenses.filter { GstEngine.isBankMode(it.paymentMode) && it.paymentStatus != "unpaid" && inRange(it.date, input.fromDate, input.toDate) }.forEach { e ->
             val amt = if (e.paymentStatus == "partial" && e.paidAmount > 0) e.paidAmount else e.amount
             rowsRaw += BankRow(e.date, e.paymentMode, e.invoiceNo.ifBlank { e.category }, e.vendorName.ifBlank { e.description }, 0.0, amt)
         }
+        input.cashEntries.filter { !it.readOnly && it.account == "bank" && inRange(it.date, input.fromDate, input.toDate) }.forEach { c ->
+            rowsRaw += BankRow(c.date, "Bank Entry", c.category.ifBlank { "Manual" }, c.name.ifBlank { c.note }, if (c.type == "in") c.amount else 0.0, if (c.type == "out") c.amount else 0.0)
+        }
 
         val sorted = rowsRaw.sortedBy { it.date }
-        var bal = 0.0
-        val rows = sorted.map { r ->
-            bal = GstEngine.r2(bal + r.credit - r.debit)
-            listOf(r.date, r.mode, r.ref, r.party.ifBlank { "—" }, num(r.credit), num(r.debit), num(bal))
+        var bal = GstEngine.r2(input.profile.bankOpeningBalance)
+        val rows = buildList {
+            if (input.profile.bankOpeningBalance != 0.0) {
+                add(listOf(input.fromDate.ifBlank { "Opening" }, "Opening", "—", "Bank Opening Balance", num(if (bal > 0) bal else 0.0), num(if (bal < 0) abs(bal) else 0.0), num(bal)))
+            }
+            sorted.forEach { r ->
+                bal = GstEngine.r2(bal + r.credit - r.debit)
+                add(listOf(r.date, r.mode, r.ref, r.party.ifBlank { "—" }, num(r.credit), num(r.debit), num(bal)))
+            }
         }
         val totIn = sorted.sumOf { it.credit }
         val totOut = sorted.sumOf { it.debit }
@@ -449,7 +458,7 @@ object ReportEngine {
             subtitle = input.profile.bankName.ifBlank { "All Non-Cash Bank / UPI / Card Transactions" },
             periodLabel = input.periodLabel,
             fileBaseName = "Bank_Statement_${input.periodLabel}",
-            summaryMetrics = listOf("Bank Inflows" to fmt(totIn), "Bank Outflows" to fmt(totOut), "Net Balance" to fmt(bal)),
+            summaryMetrics = listOf("Bank Inflows" to fmt(totIn), "Bank Outflows" to fmt(totOut), "Closing Balance" to fmt(bal)),
             columns = listOf("Date", "Mode", "Ref No", "Party / Particulars", "Deposit (In)", "Withdrawal (Out)", "Balance"),
             rows = rows,
             footerRow = listOf("TOTAL", "${sorted.size} txns", "", "", num(totIn), num(totOut), num(bal))
@@ -527,9 +536,14 @@ object ReportEngine {
         )
     }
 
-    // 28. GST Rate Report
+    // 28. GST Rate Report (strictly excludes Non-GST sales)
     private fun buildGstRateReport(input: ReportInput): ReportExportPayload {
-        val scopedBills = input.bills.filter { inRange(it.invoiceDate, input.fromDate, input.toDate) && GstEngine.salesSign(it) != 0 }
+        val scopedBills = input.bills.filter {
+            inRange(it.invoiceDate, input.fromDate, input.toDate) &&
+                GstEngine.salesSign(it) != 0 &&
+                it.invoiceType != InvoiceType.NON_GST_SALE.key &&
+                it.options.showGst
+        }
         val scopedPurchases = input.purchases.filter { inRange(it.date, input.fromDate, input.toDate) }
         val rates = (GstEngine.GST_RATES + scopedBills.flatMap { b -> b.items.map { it.taxPercent } } + scopedPurchases.flatMap { p -> p.items.map { it.taxPercent } }).distinct().sorted()
 

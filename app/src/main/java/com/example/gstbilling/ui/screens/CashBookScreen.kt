@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gstbilling.domain.CashBookEntry
 import com.example.gstbilling.domain.GstEngine
 import com.example.gstbilling.ui.BillingViewModel
+import com.example.gstbilling.ui.components.CrmPillBadge
 import com.example.gstbilling.ui.components.EmptyStateCard
 import com.example.gstbilling.ui.components.StatKpiCard
 import com.example.gstbilling.ui.components.StatusPill
@@ -28,41 +29,82 @@ import com.example.gstbilling.ui.theme.StatusPaid
 
 @Composable
 fun CashBookScreen(viewModel: BillingViewModel) {
-    val entries by viewModel.cashBookEntries.collectAsStateWithLifecycle()
+    val cashEntries by viewModel.cashBookEntries.collectAsStateWithLifecycle()
+    val bankEntries by viewModel.bankBookEntries.collectAsStateWithLifecycle()
+    val cashBalance by viewModel.cashBalance.collectAsStateWithLifecycle()
+    val bankBalance by viewModel.bankBalance.collectAsStateWithLifecycle()
+    val profile by viewModel.activeProfile.collectAsStateWithLifecycle()
+
+    var selectedAccount by remember { mutableStateOf("bank") } // "bank" | "cash"
     var showAddDialog by remember { mutableStateOf(false) }
 
-    val totalIn = remember(entries) { entries.filter { it.type == "in" }.sumOf { it.amount } }
-    val totalOut = remember(entries) { entries.filter { it.type == "out" }.sumOf { it.amount } }
-    val balance = GstEngine.r2(totalIn - totalOut)
+    val activeEntries = if (selectedAccount == "bank") bankEntries else cashEntries
+    val totalIn = remember(activeEntries) { activeEntries.filter { it.type == "in" }.sumOf { it.amount } }
+    val totalOut = remember(activeEntries) { activeEntries.filter { it.type == "out" }.sumOf { it.amount } }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            StatKpiCard(
-                label = "Cash in Hand Balance",
-                value = GstEngine.formatCurrency(balance),
-                subtitle = "Includes manual cash entries & cash invoice/expense payments",
-                accentColor = if (balance >= 0) StatusPaid else StatusOverdue,
-                icon = Icons.Default.AccountBalance,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        // Dual Live Balance Cards: Bank Balance & Cash in Hand
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatKpiCard(
-                    label = "Cash In",
+                    label = "Bank Balance",
+                    value = GstEngine.formatCurrency(bankBalance),
+                    subtitle = profile.bankName.ifBlank { "Auto-synced Bank/UPI" },
+                    accentColor = if (bankBalance >= 0) StatusPaid else StatusOverdue,
+                    icon = Icons.Default.AccountBalance,
+                    modifier = Modifier.weight(1f)
+                )
+                StatKpiCard(
+                    label = "Cash in Hand",
+                    value = GstEngine.formatCurrency(cashBalance),
+                    subtitle = "Live Cash Ledger",
+                    accentColor = if (cashBalance >= 0) StatusPaid else StatusOverdue,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Account Switcher Pills
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = selectedAccount == "bank",
+                    onClick = { selectedAccount = "bank" },
+                    shape = RoundedCornerShape(50),
+                    leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Bank Account (${bankEntries.size})") },
+                    modifier = Modifier.weight(1f).testTag("tab_bank_ledger")
+                )
+                FilterChip(
+                    selected = selectedAccount == "cash",
+                    onClick = { selectedAccount = "cash" },
+                    shape = RoundedCornerShape(50),
+                    leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Cash Book (${cashEntries.size})") },
+                    modifier = Modifier.weight(1f).testTag("tab_cash_ledger")
+                )
+            }
+        }
+
+        // Selected Account In / Out Breakdown
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatKpiCard(
+                    label = if (selectedAccount == "bank") "Bank Deposits (In)" else "Cash In",
                     value = GstEngine.formatCurrency(totalIn),
                     accentColor = StatusPaid,
                     icon = Icons.Default.SouthWest,
                     modifier = Modifier.weight(1f)
                 )
                 StatKpiCard(
-                    label = "Cash Out",
+                    label = if (selectedAccount == "bank") "Bank Withdrawals (Out)" else "Cash Out",
                     value = GstEngine.formatCurrency(totalOut),
                     accentColor = StatusOverdue,
                     icon = Icons.Default.NorthEast,
@@ -70,32 +112,38 @@ fun CashBookScreen(viewModel: BillingViewModel) {
                 )
             }
         }
+
         item {
             Button(
                 onClick = { showAddDialog = true },
+                shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_cash_entry_button")
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Add Cash In / Out Entry")
+                Text(if (selectedAccount == "bank") "Add Manual Bank In / Out Entry" else "Add Manual Cash In / Out Entry")
             }
         }
 
-        if (entries.isEmpty()) {
+        if (activeEntries.isEmpty()) {
             item {
                 EmptyStateCard(
-                    icon = Icons.Default.Payments,
-                    title = "Cash book is empty",
-                    subtitle = "Record daily cash inflows and outflows. Cash payments from invoices and expenses appear here automatically."
+                    icon = if (selectedAccount == "bank") Icons.Default.AccountBalance else Icons.Default.Payments,
+                    title = if (selectedAccount == "bank") "No bank transactions yet" else "Cash book is empty",
+                    subtitle = if (selectedAccount == "bank") {
+                        "Bill payments received via Bank/UPI automatically credit here, and Expenses, Salaries & Purchases paid via Bank automatically deduct here."
+                    } else {
+                        "Record daily cash inflows and outflows. Cash payments from bills, expenses, and purchases appear here automatically."
+                    }
                 )
             }
         } else {
-            items(entries, key = { it.id }) { entry ->
+            items(activeEntries, key = { it.id }) { entry ->
                 val isIn = entry.type == "in"
                 Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -106,11 +154,21 @@ fun CashBookScreen(viewModel: BillingViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 StatusPill(status = if (isIn) "in" else "out")
-                                Text(entry.name.ifBlank { entry.category.ifBlank { "Cash Entry" } }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                CrmPillBadge(
+                                    text = if (entry.account == "bank") "Bank" else "Cash",
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    entry.name.ifBlank { entry.category.ifBlank { "Entry" } },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                             Spacer(Modifier.height(4.dp))
+                            val displayDate = if (entry.date == "0000-01-01") "Opening" else GstEngine.formatDisplayDate(entry.date)
                             Text(
-                                "${GstEngine.formatDisplayDate(entry.date)} • ${entry.category.ifBlank { entry.source.replaceFirstChar { it.uppercase() } }}",
+                                "$displayDate • ${entry.category.ifBlank { entry.source.replaceFirstChar { it.uppercase() } }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -127,7 +185,7 @@ fun CashBookScreen(viewModel: BillingViewModel) {
                             )
                             if (!entry.readOnly) {
                                 IconButton(onClick = { viewModel.deleteCashEntry(entry.id) }) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete cash entry", tint = StatusOverdue)
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete entry", tint = StatusOverdue)
                                 }
                             }
                         }
@@ -138,6 +196,7 @@ fun CashBookScreen(viewModel: BillingViewModel) {
     }
 
     if (showAddDialog) {
+        var account by remember(selectedAccount) { mutableStateOf(selectedAccount) }
         var type by remember { mutableStateOf("in") }
         var amountText by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
@@ -147,12 +206,37 @@ fun CashBookScreen(viewModel: BillingViewModel) {
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("New Cash Book Entry") },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("New Bank / Cash Entry", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = type == "in", onClick = { type = "in" }, label = { Text("Money In") })
-                        FilterChip(selected = type == "out", onClick = { type = "out" }, label = { Text("Money Out") })
+                        FilterChip(
+                            selected = account == "bank",
+                            onClick = { account = "bank" },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Bank Account") }
+                        )
+                        FilterChip(
+                            selected = account == "cash",
+                            onClick = { account = "cash" },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Cash in Hand") }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = type == "in",
+                            onClick = { type = "in" },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Money In (+)") }
+                        )
+                        FilterChip(
+                            selected = type == "out",
+                            onClick = { type = "out" },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Money Out (-)") }
+                        )
                     }
                     OutlinedTextField(
                         value = amountText,
@@ -160,24 +244,36 @@ fun CashBookScreen(viewModel: BillingViewModel) {
                         label = { Text("Amount *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Party / Particulars *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Party / Particulars *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val amt = amountText.toDoubleOrNull() ?: 0.0
-                    if (amt > 0) {
-                        viewModel.saveCashEntry(
-                            CashBookEntry(date = date, type = type, amount = amt, name = name.trim(), category = category.trim(), note = note.trim())
-                        )
-                        showAddDialog = false
+                Button(
+                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        val amt = amountText.toDoubleOrNull() ?: 0.0
+                        if (amt > 0) {
+                            viewModel.saveCashEntry(
+                                CashBookEntry(
+                                    date = date,
+                                    type = type,
+                                    amount = amt,
+                                    name = name.trim(),
+                                    category = category.trim(),
+                                    note = note.trim(),
+                                    account = account
+                                )
+                            )
+                            showAddDialog = false
+                        }
                     }
-                }) { Text("Save") }
+                ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
         )

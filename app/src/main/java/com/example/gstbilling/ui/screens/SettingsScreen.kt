@@ -25,10 +25,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import com.example.gstbilling.domain.BillThemeColor
 import com.example.gstbilling.domain.BusinessProfile
 import com.example.gstbilling.domain.CloudSyncSettings
 import com.example.gstbilling.domain.GstEngine
 import com.example.gstbilling.domain.InvoiceNumberSettings
+import com.example.gstbilling.domain.InvoiceType
 import com.example.gstbilling.domain.StockAlertSettings
 import com.example.gstbilling.ui.BillingViewModel
 import com.example.gstbilling.ui.components.CrmPillBadge
@@ -53,7 +61,18 @@ fun SettingsScreen(viewModel: BillingViewModel) {
     val syncSettings by viewModel.syncSettings.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
 
-    var draftProfile by remember(profile.id, profile.businessName, profile.gstin, profile.logoBase64) { mutableStateOf(profile) }
+    var draftProfile by remember(
+        profile.id,
+        profile.businessName,
+        profile.gstin,
+        profile.logoBase64,
+        profile.signatureBase64,
+        profile.billThemeColor,
+        profile.bankOpeningBalance
+    ) { mutableStateOf(profile) }
+    var bankOpeningText by remember(profile.id, profile.bankOpeningBalance) {
+        mutableStateOf(if (profile.bankOpeningBalance == 0.0) "" else profile.bankOpeningBalance.toString())
+    }
     var draftNum by remember(numSettings) { mutableStateOf(numSettings) }
     var draftStock by remember(stockSettings) { mutableStateOf(stockSettings) }
     var draftSync by remember(syncSettings.serverUrl, syncSettings.workspaceId, syncSettings.apiKey, syncSettings.enabled, syncSettings.autoSyncOnChanges) {
@@ -64,6 +83,9 @@ fun SettingsScreen(viewModel: BillingViewModel) {
     val logoBitmap = remember(draftProfile.logoBase64) {
         LogoUtils.decodeBase64ToBitmap(draftProfile.logoBase64)
     }
+    val signatureBitmap = remember(draftProfile.signatureBase64) {
+        LogoUtils.decodeBase64ToBitmap(draftProfile.signatureBase64)
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
@@ -73,6 +95,18 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                 viewModel.saveProfile(draftProfile)
             } else {
                 viewModel.notify("Could not load selected logo image")
+            }
+        }
+    }
+
+    val signaturePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) {
+            val encoded = LogoUtils.encodeUriToBase64(context, uri)
+            if (encoded != null) {
+                draftProfile = draftProfile.copy(signatureBase64 = encoded)
+                viewModel.saveProfile(draftProfile)
+            } else {
+                viewModel.notify("Could not load selected signature image")
             }
         }
     }
@@ -305,9 +339,23 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                 OutlinedTextField(
                     value = draftProfile.upiId,
                     onValueChange = { draftProfile = draftProfile.copy(upiId = it) },
-                    label = { Text("UPI ID (e.g. business@upi)") },
+                    label = { Text("UPI ID (Auto-syncs QR on every Bill PDF)") },
+                    placeholder = { Text("e.g. business@upi") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = bankOpeningText,
+                    onValueChange = { raw ->
+                        bankOpeningText = raw
+                        draftProfile = draftProfile.copy(bankOpeningBalance = raw.toDoubleOrNull() ?: 0.0)
+                    },
+                    label = { Text("Bank Opening Balance (₹)") },
+                    placeholder = { Text("0.00") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("bank_opening_balance_input")
                 )
                 Spacer(Modifier.height(10.dp))
                 Text("Export Credentials (For Export Invoices)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -345,9 +393,83 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                // Owner Signature Upload (automatically printed on Invoices, Proformas, Challans, Receipts)
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.width(86.dp).height(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                                if (signatureBitmap != null) {
+                                    Image(
+                                        bitmap = signatureBitmap.asImageBitmap(),
+                                        contentDescription = "Owner Signature",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Signature placeholder",
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Owner Signature", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Auto-printed above Authorized Signatory on Final Bills, Proformas, Estimates & Challans.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        signaturePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("pick_owner_signature_button")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (signatureBitmap == null) "Upload Signature" else "Change")
+                                }
+                                if (signatureBitmap != null) {
+                                    TextButton(
+                                        onClick = {
+                                            draftProfile = draftProfile.copy(signatureBase64 = "")
+                                            viewModel.saveProfile(draftProfile)
+                                        }
+                                    ) { Text("Remove", color = StatusOverdue) }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { viewModel.saveProfile(draftProfile) },
+                    shape = RoundedCornerShape(50),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_profile_button")
                 ) {
                     Icon(Icons.Default.Save, contentDescription = null)
@@ -357,14 +479,76 @@ fun SettingsScreen(viewModel: BillingViewModel) {
             }
         }
 
-        // Invoice Numbering Settings
+        // Bill PDF Theme Color Selector
         item {
-            SectionCard(title = "Invoice Numbering") {
+            SectionCard(
+                title = "Bill PDF Theme Color",
+                subtitle = "Choose header & table accent color for Tax Invoices, Proformas, Estimates, Challans & Receipts."
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BillThemeColor.entries.forEach { themeColor ->
+                        val selected = draftProfile.billThemeColor.equals(themeColor.key, ignoreCase = true)
+                        val swatchColor = Color(android.graphics.Color.parseColor(themeColor.primaryHex))
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (selected) swatchColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) swatchColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .clickable {
+                                    draftProfile = draftProfile.copy(billThemeColor = themeColor.key)
+                                    viewModel.saveProfile(draftProfile)
+                                }
+                                .testTag("bill_theme_${themeColor.key}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Selected theme",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    themeColor.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Invoice Numbering Settings (including separate Non-GST Prefix)
+        item {
+            SectionCard(title = "Invoice & Non-GST Numbering") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = draftNum.brandPrefix,
                         onValueChange = { draftNum = draftNum.copy(brandPrefix = it.uppercase()) },
-                        label = { Text("Prefix (blank = INV)") },
+                        label = { Text("GST Prefix (blank = INV)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -378,18 +562,32 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                     )
                 }
                 Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draftNum.nonGstPrefix,
+                    onValueChange = { draftNum = draftNum.copy(nonGstPrefix = it.uppercase()) },
+                    label = { Text("Non-GST Bill Prefix (e.g. NGST, CASH, BILL)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("non_gst_prefix_input")
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                     Text("Include Financial Year (e.g. 2026-27)", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = draftNum.showFinYear, onCheckedChange = { draftNum = draftNum.copy(showFinYear = it) })
                 }
                 Text(
-                    "Preview: ${GstEngine.formatDocNumber(draftNum, "INV", draftNum.startNumber)}",
+                    "GST Preview: ${GstEngine.formatDocNumber(draftNum, "INV", draftNum.startNumber)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "Non-GST Preview: ${GstEngine.formatDocNumber(draftNum, InvoiceType.NON_GST_SALE.prefix, 1)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StatusPaid
                 )
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(
                     onClick = { viewModel.saveNumberSettings(draftNum) },
+                    shape = RoundedCornerShape(50),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Save Numbering") }
             }
