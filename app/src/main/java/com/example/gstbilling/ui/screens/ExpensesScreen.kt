@@ -7,6 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -114,11 +118,10 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf("all" to "All", "salary" to "Salary & Wages", "bank" to "Paid via Bank", "cash" to "Paid via Cash").forEach { (k, label) ->
-                        FilterChip(
+                        CrmSegmentedPill(
                             selected = filterChip == k,
-                            onClick = { filterChip = k },
-                            shape = RoundedCornerShape(50),
-                            label = { Text(label) }
+                            label = label,
+                            onClick = { filterChip = k }
                         )
                     }
                 }
@@ -249,7 +252,7 @@ private fun ExpenseFormDialog(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Total Amount *") },
+                        label = { Text("Amount (₹) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -258,7 +261,7 @@ private fun ExpenseFormDialog(
                     OutlinedTextField(
                         value = gstText,
                         onValueChange = { gstText = it },
-                        label = { Text("GST Included") },
+                        label = { Text("GST (₹)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -272,27 +275,27 @@ private fun ExpenseFormDialog(
 
                 Text("Paid From Account", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = payAccount == "bank",
+                        label = "Bank Account",
+                        icon = Icons.Default.AccountBalance,
                         onClick = {
                             payAccount = "bank"
                             if (GstEngine.isCashMode(paymentMode)) paymentMode = "Bank Transfer"
                         },
-                        shape = RoundedCornerShape(50),
-                        leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Bank Account", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
-                        modifier = Modifier.weight(1f).testTag("expense_account_bank")
+                        modifier = Modifier.weight(1f),
+                        testTag = "expense_account_bank"
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = payAccount == "cash",
+                        label = "Cash",
+                        icon = Icons.Default.Payments,
                         onClick = {
                             payAccount = "cash"
                             paymentMode = "Cash"
                         },
-                        shape = RoundedCornerShape(50),
-                        leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Cash", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
-                        modifier = Modifier.weight(1f).testTag("expense_account_cash")
+                        modifier = Modifier.weight(1f),
+                        testTag = "expense_account_cash"
                     )
                 }
 
@@ -336,13 +339,24 @@ private fun ExpenseFormDialog(
                     )
                 }
 
-                FilterChip(
-                    selected = interstate,
-                    onClick = { interstate = !interstate },
-                    shape = RoundedCornerShape(50),
-                    label = { Text("Inter-state GST (IGST ITC)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { interstate = !interstate }
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = interstate,
+                        onCheckedChange = { interstate = it },
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Inter-state GST (IGST ITC)", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         },
         confirmButton = {

@@ -238,10 +238,22 @@ fun DashboardScreen(
                 EmptyStateCard(
                     icon = if (showTrash) Icons.Default.DeleteOutline else Icons.Default.Description,
                     title = if (showTrash) "Trash is empty" else "No invoices found",
-                    subtitle = if (showTrash) "Deleted invoices stay here until restored or purged." else "Create your first GST Tax Invoice, Quotation, or Bill of Supply.",
+                    subtitle = if (showTrash) "Deleted invoices stay here until restored or purged." else "Create your first GST Tax Invoice, or load starter sample data to quickly test products, clients & invoices.",
                     actionLabel = if (showTrash || !perms.canCreateBills) null else "Create Invoice",
                     onAction = if (showTrash || !perms.canCreateBills) null else onNewInvoice
                 )
+                if (!showTrash && bills.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.loadSampleBusinessData() },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dashboard_load_sample_data")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Load Starter / Sample Business Data")
+                    }
+                }
             }
         } else {
             items(filteredBills, key = { it.id }) { bill ->

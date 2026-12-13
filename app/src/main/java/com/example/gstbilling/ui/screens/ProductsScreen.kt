@@ -6,6 +6,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,15 +100,15 @@ fun ProductsScreen(viewModel: BillingViewModel) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = !lowStockOnly,
-                        onClick = { lowStockOnly = false },
-                        label = { Text("All (${products.size})") }
+                        label = "All (${products.size})",
+                        onClick = { lowStockOnly = false }
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = lowStockOnly,
-                        onClick = { lowStockOnly = true },
-                        label = { Text("Low Stock ($lowCount)") }
+                        label = "Low Stock ($lowCount)",
+                        onClick = { lowStockOnly = true }
                     )
                 }
             }
@@ -323,18 +327,16 @@ private fun ProductFormDialog(
             ) {
                 // Item Type: Goods vs Service
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = kind == "goods",
+                        label = "Goods",
                         onClick = { kind = "goods" },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Goods", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = kind == "service",
+                        label = "Service",
                         onClick = { kind = "service" },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Service", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -342,7 +344,7 @@ private fun ProductFormDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Product / Service Name *") },
+                    label = { Text("Product / Service Name *", maxLines = 1) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("product_name_input")
@@ -352,7 +354,7 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = hsn,
                         onValueChange = { hsn = it },
-                        label = { Text(if (kind == "service") "SAC Code" else "HSN Code") },
+                        label = { Text(if (kind == "service") "SAC Code" else "HSN Code", maxLines = 1) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
@@ -370,7 +372,7 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = sellingPrice,
                         onValueChange = { sellingPrice = it },
-                        label = { Text("Selling Price *") },
+                        label = { Text("Selling Price *", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -379,7 +381,7 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = purchasePrice,
                         onValueChange = { purchasePrice = it },
-                        label = { Text("Purchase Price") },
+                        label = { Text("Purchase Price", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -390,18 +392,16 @@ private fun ProductFormDialog(
                 // Tax Option (Inclusive vs Exclusive of GST)
                 Text("Pricing Tax Structure", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = !isTaxInclusive,
+                        label = "Excl. GST",
                         onClick = { isTaxInclusive = false },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Excl. GST", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = isTaxInclusive,
+                        label = "Incl. GST",
                         onClick = { isTaxInclusive = true },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Price Incl. GST", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -417,7 +417,7 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = mrp,
                         onValueChange = { mrp = it },
-                        label = { Text("MRP (optional)") },
+                        label = { Text("MRP (optional)", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -429,7 +429,7 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = stockText,
                         onValueChange = { stockText = it },
-                        label = { Text("Opening Stock (leave blank if untracked)") },
+                        label = { Text("Opening Stock (optional)", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -440,7 +440,7 @@ private fun ProductFormDialog(
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
-                    label = { Text("Category / Department") },
+                    label = { Text("Category / Department", maxLines = 1) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -451,7 +451,7 @@ private fun ProductFormDialog(
                         OutlinedTextField(
                             value = batchNo,
                             onValueChange = { batchNo = it },
-                            label = { Text("Batch No") },
+                            label = { Text("Batch No", maxLines = 1) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
@@ -459,19 +459,30 @@ private fun ProductFormDialog(
                         OutlinedTextField(
                             value = serialNo,
                             onValueChange = { serialNo = it },
-                            label = { Text("Serial No") },
+                            label = { Text("Serial No", maxLines = 1) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    FilterChip(
-                        selected = isManufactured,
-                        onClick = { isManufactured = !isManufactured },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Manufactured / Finished Goods") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { isManufactured = !isManufactured }
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = isManufactured,
+                            onCheckedChange = { isManufactured = it },
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Manufactured / Finished Goods", style = MaterialTheme.typography.bodyMedium)
+                    }
                     if (isManufactured) {
                         OutlinedTextField(
                             value = rawMaterialNotes,

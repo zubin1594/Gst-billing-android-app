@@ -30,6 +30,7 @@ import com.example.gstbilling.domain.UserRole
 import com.example.gstbilling.ui.BillingViewModel
 import com.example.gstbilling.ui.components.CrmGlassBackdrop
 import com.example.gstbilling.ui.components.CrmPillBadge
+import com.example.gstbilling.ui.components.CrmSegmentedPill
 import com.example.gstbilling.ui.components.DropdownSelector
 import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
@@ -706,34 +707,31 @@ private fun UserEditorDialog(
 
                 Text("Account Role", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = role == UserRole.USER,
+                        label = "Staff",
                         onClick = {
                             role = UserRole.USER
                             perms = UserPermissions.defaultStaff()
                         },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Staff") },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = role == UserRole.MANAGER,
+                        label = "Manager",
                         onClick = {
                             role = UserRole.MANAGER
                             perms = UserPermissions.defaultManager()
                         },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Manager") },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = role == UserRole.ADMIN,
+                        label = "Owner",
                         onClick = {
                             role = UserRole.ADMIN
                             perms = UserPermissions.fullAdmin()
                         },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Owner/Admin") },
                         modifier = Modifier.weight(1f)
                     )
                 }

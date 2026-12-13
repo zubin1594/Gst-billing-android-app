@@ -793,6 +793,16 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                         Text("Restore")
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = { viewModel.loadSampleBusinessData() },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("load_sample_data_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Load Starter / Sample Business Data")
+                }
             }
         }
     }

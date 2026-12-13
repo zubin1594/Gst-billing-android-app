@@ -429,7 +429,7 @@ private fun RawMaterialEditorDialog(
                         onValueChange = { finalProductName = it },
                         label = { Text("Final Product Name *") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -438,10 +438,10 @@ private fun RawMaterialEditorDialog(
                 OutlinedTextField(
                     value = rawMaterialName,
                     onValueChange = { rawMaterialName = it },
-                    label = { Text("Raw Material Name *") },
+                    label = { Text("Raw Material Name *", maxLines = 1) },
                     placeholder = { Text("e.g. Brass Cylinder, Steel Spring...") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("raw_material_name_input")
                 )
 
@@ -450,19 +450,19 @@ private fun RawMaterialEditorDialog(
                     OutlinedTextField(
                         value = itemCode,
                         onValueChange = { itemCode = it.uppercase() },
-                        label = { Text("Item Code / Part No *") },
+                        label = { Text("Item Code *", maxLines = 1) },
                         placeholder = { Text("e.g. RM-102") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = stockText,
                         onValueChange = { stockText = it },
-                        label = { Text("Stock Qty *") },
+                        label = { Text("Stock Qty *", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -479,10 +479,11 @@ private fun RawMaterialEditorDialog(
                     OutlinedTextField(
                         value = purchasePriceText,
                         onValueChange = { purchasePriceText = it },
-                        label = { Text("Purchase Price (₹)") },
+                        label = { Text("Purchase Price", maxLines = 1) },
+                        placeholder = { Text("₹ 0.00") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -492,19 +493,20 @@ private fun RawMaterialEditorDialog(
                     OutlinedTextField(
                         value = qtyPerUnitText,
                         onValueChange = { qtyPerUnitText = it },
-                        label = { Text("Qty Per 1 Final Unit") },
+                        label = { Text("Qty Per Unit", maxLines = 1) },
+                        placeholder = { Text("e.g. 1.0") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = purchaseDate,
                         onValueChange = { purchaseDate = it },
-                        label = { Text("Purchase Date") },
+                        label = { Text("Purchase Date", maxLines = 1) },
                         placeholder = { Text("YYYY-MM-DD") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
