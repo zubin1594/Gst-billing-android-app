@@ -67,23 +67,23 @@ private data class NavDestination(
 )
 
 private val ALL_DESTINATIONS = listOf(
-    NavDestination(RouteDashboard, RouteDashboard::class.qualifiedName!!, "Dashboard", Icons.Default.Home, "CRM Billing"),
-    NavDestination(RouteNewInvoice, RouteNewInvoice::class.qualifiedName!!, "New Invoice", Icons.Default.AddCircleOutline, "CRM Billing"),
-    NavDestination(RouteNonGstSales, RouteNonGstSales::class.qualifiedName!!, "Non-GST Sales", Icons.Default.ReceiptLong, "CRM Billing"),
-    NavDestination(RouteExportInvoice, RouteExportInvoice::class.qualifiedName!!, "Export Invoice", Icons.Default.FlightTakeoff, "CRM Billing"),
-    NavDestination(RouteClients, RouteClients::class.qualifiedName!!, "Clients", Icons.Default.People, "CRM Billing"),
-    NavDestination(RouteProducts, RouteProducts::class.qualifiedName!!, "Products", Icons.Default.Inventory2, "CRM Billing"),
-    NavDestination(RouteRawMaterials, RouteRawMaterials::class.qualifiedName!!, "Raw Materials", Icons.Default.Build, "CRM Billing"),
-    NavDestination(RoutePurchases, RoutePurchases::class.qualifiedName!!, "Purchases", Icons.Default.ShoppingCart, "Money & Books"),
-    NavDestination(RouteExpenses, RouteExpenses::class.qualifiedName!!, "Expenses", Icons.Default.AccountBalanceWallet, "Money & Books"),
-    NavDestination(RouteReceipts, RouteReceipts::class.qualifiedName!!, "Receipts", Icons.Default.Receipt, "Money & Books"),
-    NavDestination(RouteCashBook, RouteCashBook::class.qualifiedName!!, "Cash & Bank", Icons.Default.AccountBalance, "Money & Books"),
-    NavDestination(RouteRecurring, RouteRecurring::class.qualifiedName!!, "Recurring", Icons.Default.Autorenew, "Money & Books"),
-    NavDestination(RouteGstReturns, RouteGstReturns::class.qualifiedName!!, "GST", Icons.Default.MenuBook, "Tax & Reports"),
-    NavDestination(RouteReports, RouteReports::class.qualifiedName!!, "Reports", Icons.Default.BarChart, "Tax & Reports"),
-    NavDestination(RouteIncomeTax, RouteIncomeTax::class.qualifiedName!!, "Income Tax", Icons.Default.Calculate, "Tax & Reports"),
-    NavDestination(RouteTeamUsers, RouteTeamUsers::class.qualifiedName!!, "Team & Users", Icons.Default.AdminPanelSettings, "Workspace"),
-    NavDestination(RouteSettings, RouteSettings::class.qualifiedName!!, "Settings & Sync", Icons.Default.Settings, "Workspace")
+    NavDestination(RouteDashboard, "RouteDashboard", "Dashboard", Icons.Default.Home, "CRM Billing"),
+    NavDestination(RouteNewInvoice, "RouteNewInvoice", "New Invoice", Icons.Default.AddCircleOutline, "CRM Billing"),
+    NavDestination(RouteNonGstSales, "RouteNonGstSales", "Non-GST Sales", Icons.Default.ReceiptLong, "CRM Billing"),
+    NavDestination(RouteExportInvoice, "RouteExportInvoice", "Export Invoice", Icons.Default.FlightTakeoff, "CRM Billing"),
+    NavDestination(RouteClients, "RouteClients", "Clients", Icons.Default.People, "CRM Billing"),
+    NavDestination(RouteProducts, "RouteProducts", "Products", Icons.Default.Inventory2, "CRM Billing"),
+    NavDestination(RouteRawMaterials, "RouteRawMaterials", "Raw Materials", Icons.Default.Build, "CRM Billing"),
+    NavDestination(RoutePurchases, "RoutePurchases", "Purchases", Icons.Default.ShoppingCart, "Money & Books"),
+    NavDestination(RouteExpenses, "RouteExpenses", "Expenses", Icons.Default.AccountBalanceWallet, "Money & Books"),
+    NavDestination(RouteReceipts, "RouteReceipts", "Receipts", Icons.Default.Receipt, "Money & Books"),
+    NavDestination(RouteCashBook, "RouteCashBook", "Cash & Bank", Icons.Default.AccountBalance, "Money & Books"),
+    NavDestination(RouteRecurring, "RouteRecurring", "Recurring", Icons.Default.Autorenew, "Money & Books"),
+    NavDestination(RouteGstReturns, "RouteGstReturns", "GST", Icons.Default.MenuBook, "Tax & Reports"),
+    NavDestination(RouteReports, "RouteReports", "Reports", Icons.Default.BarChart, "Tax & Reports"),
+    NavDestination(RouteIncomeTax, "RouteIncomeTax", "Income Tax", Icons.Default.Calculate, "Tax & Reports"),
+    NavDestination(RouteTeamUsers, "RouteTeamUsers", "Team & Users", Icons.Default.AdminPanelSettings, "Workspace"),
+    NavDestination(RouteSettings, "RouteSettings", "Settings & Sync", Icons.Default.Settings, "Workspace")
 )
 
 private fun isDestinationAllowed(route: Any, perms: UserPermissions, isAdmin: Boolean): Boolean = when (route) {
@@ -140,7 +140,7 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRouteName = backStackEntry?.destination?.route
-    val currentDest = ALL_DESTINATIONS.firstOrNull { currentRouteName?.contains(it.routeClassName) == true } ?: ALL_DESTINATIONS[0]
+    val currentDest = ALL_DESTINATIONS.firstOrNull { currentRouteName?.contains(it.routeClassName, ignoreCase = true) == true } ?: ALL_DESTINATIONS[0]
     val isInvoiceEditor = currentDest.route == RouteNewInvoice
 
     fun navigateTo(route: Any) {

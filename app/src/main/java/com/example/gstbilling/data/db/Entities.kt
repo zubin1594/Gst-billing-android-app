@@ -1,5 +1,6 @@
 package com.example.gstbilling.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -21,13 +22,13 @@ data class BusinessProfileEntity(
     val lutArn: String,
     val termsDefault: String,
     val isActive: Boolean,
-    val logoBase64: String = "",
-    val signatureBase64: String = "",
-    val billThemeColor: String = "navy",
-    val bankOpeningBalance: Double = 0.0,
-    val iecCode: String = "",
-    val adCode: String = "",
-    val swiftCode: String = ""
+    @ColumnInfo(defaultValue = "") val logoBase64: String = "",
+    @ColumnInfo(defaultValue = "") val signatureBase64: String = "",
+    @ColumnInfo(defaultValue = "navy") val billThemeColor: String = "navy",
+    @ColumnInfo(defaultValue = "0.0") val bankOpeningBalance: Double = 0.0,
+    @ColumnInfo(defaultValue = "") val iecCode: String = "",
+    @ColumnInfo(defaultValue = "") val adCode: String = "",
+    @ColumnInfo(defaultValue = "") val swiftCode: String = ""
 )
 
 @Entity(tableName = "invoices")
@@ -62,7 +63,7 @@ data class ClientEntity(
     val isSez: Boolean,
     val creditLimit: Double,
     val openingBalance: Double,
-    val partyType: String = "customer",
+    @ColumnInfo(defaultValue = "customer") val partyType: String = "customer",
     val notes: String
 )
 
@@ -82,13 +83,13 @@ data class ProductEntity(
     val stock: Double?,
     val category: String,
     val brand: String,
-    val batchNo: String = "",
-    val mfgDate: String = "",
-    val expiryDate: String = "",
-    val serialNo: String = "",
-    val isManufactured: Boolean = false,
-    val isTaxInclusive: Boolean = false,
-    val rawMaterialNotes: String = ""
+    @ColumnInfo(defaultValue = "") val batchNo: String = "",
+    @ColumnInfo(defaultValue = "") val mfgDate: String = "",
+    @ColumnInfo(defaultValue = "") val expiryDate: String = "",
+    @ColumnInfo(defaultValue = "") val serialNo: String = "",
+    @ColumnInfo(defaultValue = "0") val isManufactured: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val isTaxInclusive: Boolean = false,
+    @ColumnInfo(defaultValue = "") val rawMaterialNotes: String = ""
 )
 
 @Entity(tableName = "raw_materials")
@@ -104,7 +105,7 @@ data class RawMaterialEntity(
     val purchasePrice: Double,
     val qtyRequiredPerUnit: Double,
     val supplierName: String,
-    val notes: String = "",
+    @ColumnInfo(defaultValue = "") val notes: String = "",
     val createdAt: Long
 )
 
@@ -172,7 +173,7 @@ data class CashEntryEntity(
     val name: String,
     val category: String,
     val note: String,
-    val account: String = "cash",
+    @ColumnInfo(defaultValue = "cash") val account: String = "cash",
     val createdAt: Long
 )
 
@@ -200,13 +201,13 @@ data class UserEntity(
     @PrimaryKey val id: String,
     val displayName: String,
     val username: String,
-    val aadharNumber: String = "",
+    @ColumnInfo(defaultValue = "") val aadharNumber: String = "",
     val passwordHash: String,
     val passwordSalt: String,
     val role: String,
     val permissionsJson: String,
-    val commissionSlabsJson: String = "[]",
-    val commissionMode: String = "flat_slab",
+    @ColumnInfo(defaultValue = "[]") val commissionSlabsJson: String = "[]",
+    @ColumnInfo(defaultValue = "flat_slab") val commissionMode: String = "flat_slab",
     val active: Boolean,
     val createdAt: Long,
     val updatedAt: Long

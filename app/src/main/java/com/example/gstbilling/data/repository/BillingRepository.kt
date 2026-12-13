@@ -162,6 +162,21 @@ class BillingRepository(
 
     // ---- Initialization: Default Business Profile & Default Admin User ----
     suspend fun ensureInitialized() {
+        // Safety Auto-Recovery: if database has no invoices or clients, check if local safety backup exists
+        runCatching {
+            val existingInvoices = dao.getAllInvoices()
+            val existingClients = dao.getAllClients()
+            if (existingInvoices.isEmpty() && existingClients.isEmpty()) {
+                val backupFile = java.io.File(context.filesDir, "gst_billing_autobackup.json")
+                if (backupFile.exists() && backupFile.length() > 0) {
+                    val raw = backupFile.readText()
+                    if (raw.isNotBlank()) {
+                        importBackupJson(raw)
+                    }
+                }
+            }
+        }
+
         val existingProfiles = dao.getAllProfiles()
         if (existingProfiles.isEmpty()) {
             dao.upsertProfile(BusinessProfile(id = "default", isActive = true).toEntity())
@@ -792,6 +807,12 @@ class BillingRepository(
         autoSyncJob?.cancel()
         autoSyncJob = repoScope.launch {
             delay(1_200L)
+            // Always persist local safety backup to protect user billing records across database migrations
+            runCatching {
+                val bundle = buildSnapshotBundle()
+                val backupFile = java.io.File(context.filesDir, "gst_billing_autobackup.json")
+                backupFile.writeText(json.encodeToString(bundle))
+            }
             val cfg = cloudSyncSettingsFlow.first()
             if (cfg.enabled && cfg.autoSyncOnChanges) {
                 syncWithCloud(pushLocal = true)

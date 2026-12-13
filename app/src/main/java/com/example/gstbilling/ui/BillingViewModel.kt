@@ -23,14 +23,18 @@ data class AttentionSummary(
 class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     init {
-        viewModelScope.launch { repo.ensureInitialized() }
+        viewModelScope.launch {
+            runCatching { repo.ensureInitialized() }.onFailure { it.printStackTrace() }
+        }
         // Fast background pull every 45s while app is open and cloud sync is enabled
         viewModelScope.launch {
             while (isActive) {
                 delay(45_000L)
-                val cfg = syncSettings.value
-                if (cfg.enabled && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
-                    repo.syncWithCloud(pushLocal = false)
+                runCatching {
+                    val cfg = syncSettings.value
+                    if (cfg.enabled && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
+                        repo.syncWithCloud(pushLocal = false)
+                    }
                 }
             }
         }
@@ -38,9 +42,11 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         viewModelScope.launch {
             while (isActive) {
                 delay(5 * 60 * 1000L) // 5 minutes
-                val cfg = syncSettings.value
-                if (cfg.enabled && !syncStatus.value.isSyncing) {
-                    repo.syncWithCloud(pushLocal = true)
+                runCatching {
+                    val cfg = syncSettings.value
+                    if (cfg.enabled && !syncStatus.value.isSyncing) {
+                        repo.syncWithCloud(pushLocal = true)
+                    }
                 }
             }
         }
