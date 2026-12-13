@@ -21,7 +21,8 @@ enum class InvoiceType(
     CREDIT_NOTE("credit-note", "Credit Note", "CN", "CREDIT NOTE", true, false, 1),
     DELIVERY_CHALLAN("delivery-challan", "Delivery Challan", "DC", "DELIVERY CHALLAN", false, false, -1),
     EXPORT_INVOICE("export-invoice", "Export Invoice", "EXP", "EXPORT INVOICE", false, true, -1),
-    NON_GST_SALE("non-gst-sale", "Non-GST Sale", "NGST", "CASH MEMO / BILL", false, true, -1);
+    NON_GST_SALE("non-gst-sale", "Non-GST Sale", "NGST", "CASH MEMO / BILL", false, true, -1),
+    DEBIT_NOTE("debit-note", "Purchase Return / Debit Note", "DN", "DEBIT NOTE (PURCHASE RETURN)", true, false, -1);
 
     companion object {
         fun fromKey(key: String?): InvoiceType =
@@ -127,7 +128,8 @@ data class InvoiceOrderDetails(
     val grossWeight: String = "",
     val netWeight: String = "",
     val totalPackages: String = "",
-    val shippingMarks: String = ""
+    val shippingMarks: String = "",
+    val buyerAadharNo: String = "" // Consignee / Buyer Aadhaar or Tax ID No
 )
 
 @Serializable
@@ -297,6 +299,7 @@ data class BillDocument(
     val clientCountry: String = "India",
     val clientAddress: String = "",
     val clientPhone: String = "",
+    val clientAadhar: String = "", // Client / Buyer 12-digit Aadhaar Card Number
     val clientIsSez: Boolean = false,
     val items: List<InvoiceLineItem> = emptyList(),
     val packingList: List<PackingBoxItem> = emptyList(),
@@ -477,7 +480,8 @@ data class PackingBoxItem(
 
 @Serializable
 enum class UserRole(val label: String) {
-    ADMIN("Admin"),
+    ADMIN("Admin / Owner"),
+    MANAGER("Manager"),
     USER("Staff User")
 }
 
@@ -508,6 +512,19 @@ data class UserPermissions(
             canManageSettings = true
         )
 
+        fun defaultManager() = UserPermissions(
+            canCreateBills = true,
+            canEditBills = true,
+            canDeleteBills = true,
+            canViewExportInvoices = true,
+            canManageClientsProducts = true,
+            canManagePurchasesExpenses = true,
+            canViewCashAndBank = true,
+            canViewProfitAndLoss = false,
+            canViewGstAndReports = true,
+            canManageSettings = false
+        )
+
         fun defaultStaff() = UserPermissions(
             canCreateBills = true,
             canEditBills = true,
@@ -536,6 +553,7 @@ data class AppUser(
     val id: String = "",
     val displayName: String = "",
     val username: String = "",
+    val aadharNumber: String = "", // Aadhaar card number
     val passwordHash: String = "",
     val passwordSalt: String = "",
     val role: UserRole = UserRole.USER,
@@ -547,7 +565,16 @@ data class AppUser(
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val effectivePermissions: UserPermissions
-        get() = if (role == UserRole.ADMIN) UserPermissions.fullAdmin() else permissions
+        get() = when (role) {
+            UserRole.ADMIN -> UserPermissions.fullAdmin()
+            UserRole.MANAGER -> permissions.copy(
+                canCreateBills = true,
+                canEditBills = true,
+                canDeleteBills = true,
+                canViewCashAndBank = true
+            )
+            UserRole.USER -> permissions
+        }
 }
 
 @Serializable

@@ -323,40 +323,46 @@ fun RawMaterialsScreen(viewModel: BillingViewModel) {
         )
     }
 
-    // Adjust Stock Dialog (+ / -)
+    // 2-Box Neumorphic Adjust Stock Dialog (+ / -)
     adjustStockItem?.let { item ->
-        var deltaText by remember { mutableStateOf("") }
+        var adjustMode by remember { mutableStateOf("add") } // "add" or "remove"
+        var qtyText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { adjustStockItem = null },
-            title = { Text("Adjust Stock: ${item.rawMaterialName}") },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = "Adjust Stock: ${item.rawMaterialName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Current Stock: ${trimDouble(item.stock)} ${item.unit}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedTextField(
-                        value = deltaText,
-                        onValueChange = { deltaText = it },
-                        label = { Text("Add (+) or Remove (-) Quantity") },
-                        placeholder = { Text("e.g. 50 or -10") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                NeumorphicStockAdjustBoxes(
+                    currentStock = item.stock,
+                    unit = item.unit,
+                    selectedMode = adjustMode,
+                    onSelectMode = { adjustMode = it },
+                    qtyText = qtyText,
+                    onQtyChange = { qtyText = it }
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val delta = deltaText.toDoubleOrNull() ?: 0.0
-                        if (delta != 0.0) {
+                        val qty = qtyText.toDoubleOrNull() ?: 0.0
+                        if (qty > 0.0) {
+                            val delta = if (adjustMode == "add") qty else -qty
                             viewModel.adjustRawMaterialStock(item.id, delta)
                         }
                         adjustStockItem = null
-                    }
-                ) { Text("Apply") }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("confirm_adjust_raw_material_button")
+                ) {
+                    Text(if (adjustMode == "add") "Add to Stock" else "Deduct from Stock")
+                }
             },
             dismissButton = {
                 TextButton(onClick = { adjustStockItem = null }) { Text("Cancel") }

@@ -155,10 +155,9 @@ fun ClientsScreen(
             items(filtered, key = { it.id }) { client ->
                 val (billed, due, count) = statsByClient[client.id] ?: Triple(0.0, client.openingBalance, 0)
                 val overLimit = client.creditLimit > 0 && due > client.creditLimit
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, if (overLimit) StatusOverdue else MaterialTheme.colorScheme.outline),
+                NeumorphicCard(
+                    shape = RoundedCornerShape(20.dp),
+                    borderColor = if (overLimit) StatusOverdue else MaterialTheme.colorScheme.outline.copy(alpha = 0.50f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -272,28 +271,42 @@ private fun ClientFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Client" else "Edit Client") },
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                if (initial.id.isBlank()) "Add Client / Supplier" else "Edit Party",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Party Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Party Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = partyType == "customer",
                         onClick = { partyType = "customer" },
-                        label = { Text("Customer") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Customer", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = partyType == "supplier",
                         onClick = { partyType = "supplier" },
-                        label = { Text("Supplier") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Supplier", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = partyType == "both",
                         onClick = { partyType = "both" },
-                        label = { Text("Both") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Both", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 OutlinedTextField(
@@ -301,7 +314,8 @@ private fun ClientFormDialog(
                     onValueChange = { name = it },
                     label = { Text(if (partyType == "supplier") "Supplier / Vendor Name *" else "Client / Business Name *") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("client_name_input")
                 )
                 OutlinedTextField(
                     value = gstin,
@@ -321,7 +335,8 @@ private fun ClientFormDialog(
                         }
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("client_gstin_input")
                 )
                 DropdownSelector(
                     label = "State",
@@ -335,6 +350,7 @@ private fun ClientFormDialog(
                     label = { Text("Phone") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -343,6 +359,7 @@ private fun ClientFormDialog(
                     label = { Text("Email") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -350,15 +367,17 @@ private fun ClientFormDialog(
                     onValueChange = { address = it },
                     label = { Text("Address") },
                     maxLines = 2,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = creditLimit,
                         onValueChange = { creditLimit = it },
                         label = { Text("Credit Limit") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -367,6 +386,7 @@ private fun ClientFormDialog(
                         label = { Text("Opening Due") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }

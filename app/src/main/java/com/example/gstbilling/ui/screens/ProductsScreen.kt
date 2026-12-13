@@ -124,23 +124,33 @@ fun ProductsScreen(viewModel: BillingViewModel) {
             items(filtered, key = { it.id }) { p ->
                 val isLow = p.kind != "service" && p.stock != null && p.stock <= stockCfg.threshold
                 val isOut = p.kind != "service" && p.stock != null && p.stock <= 0.0
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, if (isOut) StatusOverdue else MaterialTheme.colorScheme.outline),
+                NeumorphicCard(
+                    shape = RoundedCornerShape(20.dp),
+                    borderColor = if (isOut) StatusOverdue else MaterialTheme.colorScheme.outline.copy(alpha = 0.50f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        p.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                     if (p.kind == "service") {
-                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                            Text("Service", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(50)) {
+                                            Text(
+                                                "Service",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
                                 }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     "HSN: ${p.hsn.ifBlank { "—" }} • GST ${p.taxPercent.toInt()}% • ${p.unit}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -148,19 +158,30 @@ fun ProductsScreen(viewModel: BillingViewModel) {
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text(GstEngine.formatCurrency(p.sellingPrice), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    GstEngine.formatCurrency(p.sellingPrice),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     if (p.isTaxInclusive) "Incl. GST" else "Excl. GST",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (p.isTaxInclusive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (p.purchasePrice > 0) {
-                                    Text("Buy: ${GstEngine.formatCurrency(p.purchasePrice)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "Buy: ${GstEngine.formatCurrency(p.purchasePrice)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -176,16 +197,20 @@ fun ProductsScreen(viewModel: BillingViewModel) {
                             Text(
                                 stockText,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = when {
                                     isOut -> StatusOverdue
                                     isLow -> StatusUnpaid
                                     else -> StatusPaid
                                 }
                             )
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (p.kind != "service") {
-                                    TextButton(onClick = { adjustProduct = p }) { Text("Adjust") }
+                                    TextButton(onClick = { adjustProduct = p }) {
+                                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Adjust")
+                                    }
                                 }
                                 IconButton(onClick = { editingProduct = p }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit product")
@@ -210,32 +235,48 @@ fun ProductsScreen(viewModel: BillingViewModel) {
     }
 
     adjustProduct?.let { prod ->
-        var deltaText by remember { mutableStateOf("") }
+        var adjustMode by remember { mutableStateOf("add") } // "add" or "remove"
+        var qtyText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { adjustProduct = null },
-            title = { Text("Adjust Stock: ${prod.name}") },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = "Adjust Stock: ${prod.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Current stock: ${prod.stock ?: 0.0} ${prod.unit}", style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(
-                        value = deltaText,
-                        onValueChange = { deltaText = it },
-                        label = { Text("Add (+) or Remove (-) Qty") },
-                        placeholder = { Text("e.g. 10 or -3") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                NeumorphicStockAdjustBoxes(
+                    currentStock = prod.stock ?: 0.0,
+                    unit = prod.unit,
+                    selectedMode = adjustMode,
+                    onSelectMode = { adjustMode = it },
+                    qtyText = qtyText,
+                    onQtyChange = { qtyText = it }
+                )
             },
             confirmButton = {
-                Button(onClick = {
-                    val delta = deltaText.toDoubleOrNull() ?: 0.0
-                    if (delta != 0.0) viewModel.adjustStock(prod.id, delta)
-                    adjustProduct = null
-                }) { Text("Apply") }
+                Button(
+                    onClick = {
+                        val qty = qtyText.toDoubleOrNull() ?: 0.0
+                        if (qty > 0.0) {
+                            val delta = if (adjustMode == "add") qty else -qty
+                            viewModel.adjustStock(prod.id, delta)
+                        }
+                        adjustProduct = null
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("confirm_adjust_stock_button")
+                ) {
+                    Text(if (adjustMode == "add") "Add to Stock" else "Deduct from Stock")
+                }
             },
-            dismissButton = { TextButton(onClick = { adjustProduct = null }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = { adjustProduct = null }) { Text("Cancel") }
+            }
         )
     }
 }
@@ -266,28 +307,73 @@ private fun ProductFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Product / Service" else "Edit Item") },
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                if (initial.id.isBlank()) "Add Product / Service" else "Edit Item",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = kind == "goods", onClick = { kind = "goods" }, label = { Text("Goods") })
-                    FilterChip(selected = kind == "service", onClick = { kind = "service" }, label = { Text("Service") })
+                // Item Type: Goods vs Service
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = kind == "goods",
+                        onClick = { kind = "goods" },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Goods", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = kind == "service",
+                        onClick = { kind = "service" },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Service", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = hsn, onValueChange = { hsn = it }, label = { Text(if (kind == "service") "SAC Code" else "HSN Code") }, singleLine = true, modifier = Modifier.weight(1f))
-                    DropdownSelector(label = "Unit", selectedLabel = unit, options = GstEngine.DEFAULT_UNITS.map { it to it }, onSelect = { unit = it }, modifier = Modifier.weight(1f))
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Product / Service Name *") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("product_name_input")
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = hsn,
+                        onValueChange = { hsn = it },
+                        label = { Text(if (kind == "service") "SAC Code" else "HSN Code") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    DropdownSelector(
+                        label = "Unit",
+                        selectedLabel = unit,
+                        options = GstEngine.DEFAULT_UNITS.map { it to it },
+                        onSelect = { unit = it },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = sellingPrice,
                         onValueChange = { sellingPrice = it },
                         label = { Text("Selling Price *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -296,23 +382,31 @@ private fun ProductFormDialog(
                         label = { Text("Purchase Price") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tax Option:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+
+                // Tax Option (Inclusive vs Exclusive of GST)
+                Text("Pricing Tax Structure", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = !isTaxInclusive,
                         onClick = { isTaxInclusive = false },
-                        label = { Text("Excl. GST") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Excl. GST", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = isTaxInclusive,
                         onClick = { isTaxInclusive = true },
-                        label = { Text("Price Incl. GST") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Price Incl. GST", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     DropdownSelector(
                         label = "GST Rate",
                         selectedLabel = "${taxPercent.toInt()}%",
@@ -323,36 +417,60 @@ private fun ProductFormDialog(
                     OutlinedTextField(
                         value = mrp,
                         onValueChange = { mrp = it },
-                        label = { Text("MRP (opt)") },
+                        label = { Text("MRP (optional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
+
                 if (kind != "service") {
                     OutlinedTextField(
                         value = stockText,
                         onValueChange = { stockText = it },
-                        label = { Text("Stock Qty (leave blank if untracked)") },
+                        label = { Text("Opening Stock (leave blank if untracked)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Item Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("Category / Department") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 if (kind != "service") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = batchNo, onValueChange = { batchNo = it }, label = { Text("Batch No") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = serialNo, onValueChange = { serialNo = it }, label = { Text("Serial No") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = mfgDate, onValueChange = { mfgDate = it }, label = { Text("Mfg Date") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = expiryDate, onValueChange = { expiryDate = it }, label = { Text("Expiry Date") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = batchNo,
+                            onValueChange = { batchNo = it },
+                            label = { Text("Batch No") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = serialNo,
+                            onValueChange = { serialNo = it },
+                            label = { Text("Serial No") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     FilterChip(
                         selected = isManufactured,
                         onClick = { isManufactured = !isManufactured },
-                        label = { Text("Manufactured / Finished Goods") }
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Manufactured / Finished Goods") },
+                        modifier = Modifier.fillMaxWidth()
                     )
                     if (isManufactured) {
                         OutlinedTextField(
@@ -360,6 +478,7 @@ private fun ProductFormDialog(
                             onValueChange = { rawMaterialNotes = it },
                             label = { Text("Raw Materials / BOM Notes") },
                             maxLines = 2,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

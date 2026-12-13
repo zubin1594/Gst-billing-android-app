@@ -165,3 +165,12 @@ val Icons.Filled.Sync: ImageVector get() = _sync
 private val _key by lazy { buildMaterialIcon("Key", "M12.65,10C11.83,7.67 9.61,6 7,6c-3.31,0 -6,2.69 -6,6s2.69,6 6,6c2.61,0 4.83,-1.67 5.65,-4H17v4h4v-4h2v-4H12.65zM7,14c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z") }
 val Icons.Filled.Key: ImageVector get() = _key
 
+private val _remove by lazy { buildMaterialIcon("Remove", "M19,13H5v-2h14v2z") }
+val Icons.Filled.Remove: ImageVector get() = _remove
+
+private val _removeCircle by lazy { buildMaterialIcon("RemoveCircle", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM17,13H7v-2h10v2z") }
+val Icons.Filled.RemoveCircle: ImageVector get() = _removeCircle
+
+private val _tune by lazy { buildMaterialIcon("Tune", "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6H13zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM17,9v-2h4V5h-4V3h-2v6H17z") }
+val Icons.Filled.Tune: ImageVector get() = _tune
+

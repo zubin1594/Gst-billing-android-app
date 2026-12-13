@@ -200,6 +200,7 @@ data class UserEntity(
     @PrimaryKey val id: String,
     val displayName: String,
     val username: String,
+    val aadharNumber: String = "",
     val passwordHash: String,
     val passwordSalt: String,
     val role: String,

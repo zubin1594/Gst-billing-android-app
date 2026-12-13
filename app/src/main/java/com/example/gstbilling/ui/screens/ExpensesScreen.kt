@@ -138,10 +138,8 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
         } else {
             items(filtered, key = { it.id }) { exp ->
                 val isBank = GstEngine.isBankMode(exp.paymentMode)
-                Card(
+                NeumorphicCard(
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -272,8 +270,8 @@ private fun ExpenseFormDialog(
                     OutlinedTextField(value = vendorName, onValueChange = { vendorName = it }, label = { Text("Vendor / Staff") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
 
-                Text("Paid From Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("Paid From Account", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = payAccount == "bank",
                         onClick = {
@@ -282,7 +280,7 @@ private fun ExpenseFormDialog(
                         },
                         shape = RoundedCornerShape(50),
                         leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Bank Account") },
+                        label = { Text("Bank Account", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f).testTag("expense_account_bank")
                     )
                     FilterChip(
@@ -293,7 +291,7 @@ private fun ExpenseFormDialog(
                         },
                         shape = RoundedCornerShape(50),
                         leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Cash") },
+                        label = { Text("Cash", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f).testTag("expense_account_cash")
                     )
                 }
@@ -342,7 +340,8 @@ private fun ExpenseFormDialog(
                     selected = interstate,
                     onClick = { interstate = !interstate },
                     shape = RoundedCornerShape(50),
-                    label = { Text("Inter-state GST (IGST ITC)") }
+                    label = { Text("Inter-state GST (IGST ITC)") },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },

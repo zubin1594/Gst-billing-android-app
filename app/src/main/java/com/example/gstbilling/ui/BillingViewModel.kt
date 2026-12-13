@@ -24,13 +24,23 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
 
     init {
         viewModelScope.launch { repo.ensureInitialized() }
-        // Periodic background pull every 45s while app is open and cloud sync is enabled
+        // Fast background pull every 45s while app is open and cloud sync is enabled
         viewModelScope.launch {
             while (isActive) {
                 delay(45_000L)
                 val cfg = syncSettings.value
                 if (cfg.enabled && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
                     repo.syncWithCloud(pushLocal = false)
+                }
+            }
+        }
+        // Automatic full bidirectional cloud sync every 5 minutes across all devices
+        viewModelScope.launch {
+            while (isActive) {
+                delay(5 * 60 * 1000L) // 5 minutes
+                val cfg = syncSettings.value
+                if (cfg.enabled && !syncStatus.value.isSyncing) {
+                    repo.syncWithCloud(pushLocal = true)
                 }
             }
         }

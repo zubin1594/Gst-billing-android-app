@@ -8,15 +8,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,22 +101,53 @@ fun CrmGlassBackdrop(
 }
 
 /**
- * Modern Glassmorphic Frosted Glass Card for SaaS CRM styling
+ * Soft sculpted Neumorphic Card with ambient and spot shadows
+ */
+@Composable
+fun NeumorphicCard(
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    elevation: androidx.compose.ui.unit.Dp = 4.dp,
+    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.50f),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.shadow(
+            elevation = elevation,
+            shape = shape,
+            spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+            ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        ),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(content = content)
+    }
+}
+
+/**
+ * Modern Neumorphic Frosted Glass Card
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f),
-    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f),
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    containerColor: Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
-        modifier = modifier,
+    Surface(
+        modifier = modifier.shadow(
+            elevation = 3.dp,
+            shape = shape,
+            spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+        ),
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(content = content)
     }
@@ -127,34 +157,43 @@ fun GlassCard(
 fun CrmPillBadge(
     text: String,
     color: Color = MaterialTheme.colorScheme.primary,
-    containerColor: Color = color.copy(alpha = 0.12f),
+    containerColor: Color = color.copy(alpha = 0.15f),
     contentColor: Color = color,
     icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(50)
-    Row(
+    Surface(
         modifier = modifier
-            .clip(shape)
-            .background(containerColor)
-            .border(1.dp, contentColor.copy(alpha = 0.24f), shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            .shadow(
+                elevation = 2.dp,
+                shape = shape,
+                spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.35f))
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(13.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -167,14 +206,17 @@ fun StatKpiCard(
     icon: ImageVector? = null,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier = modifier.shadow(
+            elevation = 4.dp,
+            shape = shape,
+            spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+            ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -185,6 +227,7 @@ fun StatKpiCard(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -193,12 +236,12 @@ fun StatKpiCard(
                 if (icon != null) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.14f)),
+                            .background(accentColor.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -212,16 +255,17 @@ fun StatKpiCard(
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(accentColor.copy(alpha = 0.10f))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .background(accentColor.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
                         color = accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -404,12 +448,19 @@ fun SectionCard(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 3.dp,
+                shape = shape,
+                spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+            ),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -418,10 +469,19 @@ fun SectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     if (subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 trailing?.invoke()
@@ -429,5 +489,154 @@ fun SectionCard(
             Spacer(Modifier.height(14.dp))
             content()
         }
+    }
+}
+
+/**
+ * 2 Distinct Neumorphic Interactive Boxes for Adding Stock (+) and Removing Stock (-)
+ */
+@Composable
+fun NeumorphicStockAdjustBoxes(
+    currentStock: Double,
+    unit: String,
+    selectedMode: String, // "add" or "remove"
+    onSelectMode: (String) -> Unit,
+    qtyText: String,
+    onQtyChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val qtyVal = qtyText.toDoubleOrNull() ?: 0.0
+    val resultingStock = if (selectedMode == "add") currentStock + qtyVal else (currentStock - qtyVal).coerceAtLeast(0.0)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Live Current & Projected Stock Preview Pill
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Current Stock: ${if (currentStock == currentStock.toLong().toDouble()) currentStock.toLong() else String.format(java.util.Locale.US, "%.2f", currentStock)} $unit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "New: ${if (resultingStock == resultingStock.toLong().toDouble()) resultingStock.toLong() else String.format(java.util.Locale.US, "%.2f", resultingStock)} $unit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selectedMode == "add") StatusPaid else StatusOverdue
+                )
+            }
+        }
+
+        // 2 Distinct Symmetrical Boxes Side-by-Side
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Box 1: Add Stock (+)
+            val isAdd = selectedMode == "add"
+            Surface(
+                onClick = { onSelectMode("add") },
+                shape = RoundedCornerShape(16.dp),
+                color = if (isAdd) StatusPaid.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    if (isAdd) 2.dp else 1.dp,
+                    if (isAdd) StatusPaid else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                ),
+                shadowElevation = if (isAdd) 4.dp else 1.dp,
+                modifier = Modifier.weight(1f).testTag("adjust_box_add")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.AddCircle,
+                        contentDescription = null,
+                        tint = if (isAdd) StatusPaid else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "Add Stock (+)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isAdd) StatusPaid else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "New purchase, manufacturing output",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+            }
+
+            // Box 2: Remove Stock (-)
+            val isRemove = selectedMode == "remove"
+            Surface(
+                onClick = { onSelectMode("remove") },
+                shape = RoundedCornerShape(16.dp),
+                color = if (isRemove) StatusOverdue.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    if (isRemove) 2.dp else 1.dp,
+                    if (isRemove) StatusOverdue else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                ),
+                shadowElevation = if (isRemove) 4.dp else 1.dp,
+                modifier = Modifier.weight(1f).testTag("adjust_box_remove")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.RemoveCircle,
+                        contentDescription = null,
+                        tint = if (isRemove) StatusOverdue else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "Remove Stock (-)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isRemove) StatusOverdue else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Damage, wastage, scrap, or return",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+            }
+        }
+
+        // Dedicated Quantity Input Field
+        OutlinedTextField(
+            value = qtyText,
+            onValueChange = onQtyChange,
+            label = { Text(if (selectedMode == "add") "Quantity to Add ($unit) *" else "Quantity to Deduct ($unit) *") },
+            placeholder = { Text("Enter quantity, e.g. 50") },
+            leadingIcon = {
+                Icon(
+                    if (selectedMode == "add") Icons.Default.Add else Icons.Default.Remove,
+                    contentDescription = null,
+                    tint = if (selectedMode == "add") StatusPaid else StatusOverdue
+                )
+            },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("adjust_stock_qty_input")
+        )
     }
 }

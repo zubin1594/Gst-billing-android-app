@@ -277,6 +277,7 @@ object InvoicePdfGenerator {
             InvoiceType.NON_GST_SALE -> "CASH MEMO"
             InvoiceType.BILL_OF_SUPPLY -> "BILL OF SUPPLY"
             InvoiceType.CREDIT_NOTE -> "CREDIT NOTE"
+            InvoiceType.DEBIT_NOTE -> "DEBIT NOTE"
             InvoiceType.COMPOSITION -> "BILL OF SUPPLY"
         }
         val docTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

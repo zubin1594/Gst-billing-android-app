@@ -138,12 +138,6 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
         ALL_DESTINATIONS.filter { isDestinationAllowed(it.route, perms, isAdmin) }
     }
 
-    val bottomDestinations = remember(allowedDestinations) {
-        val preferred = listOf(RouteDashboard, RouteExportInvoice, RoutePurchases, RouteGstReturns, RouteReports)
-        val picked = preferred.mapNotNull { r -> allowedDestinations.firstOrNull { it.route == r } }
-        if (picked.size >= 2) picked else allowedDestinations.take(5)
-    }
-
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRouteName = backStackEntry?.destination?.route
     val currentDest = ALL_DESTINATIONS.firstOrNull { currentRouteName?.contains(it.routeClassName) == true } ?: ALL_DESTINATIONS[0]
@@ -251,9 +245,21 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                                     Text("@${u.username} • Tap to switch", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 CrmPillBadge(
-                                    text = if (u.role == UserRole.ADMIN) "Admin" else "Staff",
-                                    containerColor = if (u.role == UserRole.ADMIN) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = if (u.role == UserRole.ADMIN) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+                                    text = when (u.role) {
+                                        UserRole.ADMIN -> "Admin"
+                                        UserRole.MANAGER -> "Manager"
+                                        UserRole.USER -> "Staff"
+                                    },
+                                    containerColor = when (u.role) {
+                                        UserRole.ADMIN -> MaterialTheme.colorScheme.primary
+                                        UserRole.MANAGER -> MaterialTheme.colorScheme.secondaryContainer
+                                        UserRole.USER -> MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = when (u.role) {
+                                        UserRole.ADMIN -> MaterialTheme.colorScheme.onPrimary
+                                        UserRole.MANAGER -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        UserRole.USER -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }
@@ -400,36 +406,46 @@ fun GstBillingAppShell(viewModel: BillingViewModel) {
                     )
                 },
                 bottomBar = {
-                    if (!isInvoiceEditor) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                            tonalElevation = 3.dp,
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    if (!isInvoiceEditor && perms.canCreateBills) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            NavigationBar(containerColor = Color.Transparent) {
-                                bottomDestinations.forEach { dest ->
-                                    val selected = currentDest.route == dest.route
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateTo(dest.route) },
-                                        icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                        label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Surface(
+                                onClick = { navigateTo(RouteNewInvoice) },
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary,
+                                shadowElevation = 6.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .fillMaxWidth(0.78f)
+                                    .testTag("bottom_new_invoice_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.AddCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "New Invoice",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
                                     )
                                 }
                             }
                         }
-                    }
-                },
-                floatingActionButton = {
-                    if (currentDest.route == RouteDashboard && perms.canCreateBills) {
-                        ExtendedFloatingActionButton(
-                            onClick = { navigateTo(RouteNewInvoice) },
-                            shape = RoundedCornerShape(50),
-                            icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                            text = { Text("New Invoice") },
-                            modifier = Modifier.testTag("fab_new_invoice")
-                        )
                     }
                 }
             ) { innerPadding ->

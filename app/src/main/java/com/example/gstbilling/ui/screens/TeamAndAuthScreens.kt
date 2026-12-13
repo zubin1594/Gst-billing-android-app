@@ -373,7 +373,8 @@ fun TeamUsersScreen(viewModel: BillingViewModel) {
                 }
             }
             val commissionRows = remember(users, monthSalesBills) {
-                users.map { u ->
+                // Commission rules strictly apply to staff created invoices only (No commission for Owner or Manager)
+                users.filter { it.role == UserRole.USER }.map { u ->
                     val uBills = monthSalesBills.filter { b ->
                         (b.createdByUserId.isNotBlank() && b.createdByUserId == u.id) ||
                             (b.createdByUserId.isBlank() && b.createdByUserName.equals(u.displayName, ignoreCase = true))
@@ -536,8 +537,9 @@ private fun UserRowCard(
                                 )
                             }
                         }
+                        val aadharStr = if (user.aadharNumber.isNotBlank()) " • Aadhaar: ${user.aadharNumber}" else ""
                         Text(
-                            "@${user.username} • ${if (user.passwordHash.isBlank()) "No password" else "Password set"}" +
+                            "@${user.username} • ${if (user.passwordHash.isBlank()) "No password" else "Password set"}$aadharStr" +
                                 if (!user.active) " • Disabled" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -546,8 +548,16 @@ private fun UserRowCard(
                 }
                 CrmPillBadge(
                     text = user.role.label,
-                    containerColor = if (user.role == UserRole.ADMIN) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (user.role == UserRole.ADMIN) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    containerColor = when (user.role) {
+                        UserRole.ADMIN -> MaterialTheme.colorScheme.primary
+                        UserRole.MANAGER -> MaterialTheme.colorScheme.secondaryContainer
+                        UserRole.USER -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = when (user.role) {
+                        UserRole.ADMIN -> MaterialTheme.colorScheme.onPrimary
+                        UserRole.MANAGER -> MaterialTheme.colorScheme.onSecondaryContainer
+                        UserRole.USER -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
 
@@ -633,6 +643,7 @@ private fun UserEditorDialog(
 ) {
     var displayName by remember(initialUser.id) { mutableStateOf(initialUser.displayName) }
     var username by remember(initialUser.id) { mutableStateOf(initialUser.username) }
+    var aadharNumber by remember(initialUser.id) { mutableStateOf(initialUser.aadharNumber) }
     var password by remember(initialUser.id) { mutableStateOf("") }
     var role by remember(initialUser.id) { mutableStateOf(initialUser.role) }
     var active by remember(initialUser.id) { mutableStateOf(initialUser.active) }
@@ -645,7 +656,7 @@ private fun UserEditorDialog(
         shape = RoundedCornerShape(26.dp),
         title = {
             Text(
-                if (isNew) "Add Team User / Admin" else "Edit ${initialUser.displayName}",
+                if (isNew) "Add Team Member / Manager" else "Edit ${initialUser.displayName}",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -673,6 +684,16 @@ private fun UserEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("user_editor_username")
                 )
                 OutlinedTextField(
+                    value = aadharNumber,
+                    onValueChange = { clean -> aadharNumber = clean.filter { it.isDigit() }.take(12) },
+                    label = { Text("Aadhaar Card Number (12 digits)") },
+                    placeholder = { Text("e.g. 1234 5678 9012") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("user_editor_aadhar")
+                )
+                OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text(if (initialUser.passwordHash.isBlank()) "Set Password / PIN" else "New Password (leave blank to keep)") },
@@ -684,18 +705,36 @@ private fun UserEditorDialog(
                 )
 
                 Text("Account Role", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     FilterChip(
                         selected = role == UserRole.USER,
-                        onClick = { role = UserRole.USER },
+                        onClick = {
+                            role = UserRole.USER
+                            perms = UserPermissions.defaultStaff()
+                        },
                         shape = RoundedCornerShape(50),
-                        label = { Text("Staff User") }
+                        label = { Text("Staff") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = role == UserRole.MANAGER,
+                        onClick = {
+                            role = UserRole.MANAGER
+                            perms = UserPermissions.defaultManager()
+                        },
+                        shape = RoundedCornerShape(50),
+                        label = { Text("Manager") },
+                        modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = role == UserRole.ADMIN,
-                        onClick = { role = UserRole.ADMIN },
+                        onClick = {
+                            role = UserRole.ADMIN
+                            perms = UserPermissions.fullAdmin()
+                        },
                         shape = RoundedCornerShape(50),
-                        label = { Text("Admin (Full Access)") }
+                        label = { Text("Owner/Admin") },
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
@@ -852,10 +891,20 @@ private fun UserEditorDialog(
                     val updated = initialUser.copy(
                         displayName = displayName.trim().ifBlank { username.trim() },
                         username = username.trim().lowercase(),
+                        aadharNumber = aadharNumber.trim(),
                         role = role,
                         active = active,
-                        permissions = if (role == UserRole.ADMIN) UserPermissions.fullAdmin() else perms,
-                        commissionSlabs = slabs.sortedBy { it.minAmount },
+                        permissions = when (role) {
+                            UserRole.ADMIN -> UserPermissions.fullAdmin()
+                            UserRole.MANAGER -> perms.copy(
+                                canCreateBills = true,
+                                canEditBills = true,
+                                canDeleteBills = true,
+                                canViewCashAndBank = true
+                            )
+                            UserRole.USER -> perms
+                        },
+                        commissionSlabs = if (role == UserRole.USER) slabs.sortedBy { it.minAmount } else emptyList(),
                         commissionMode = commissionMode
                     )
                     onSave(updated, password.takeIf { it.isNotBlank() })

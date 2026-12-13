@@ -215,6 +215,46 @@ fun InvoiceEditorScreen(
         // Document Type & Numbering
         item {
             SectionCard(title = "Document Details") {
+                // Quick Document Selector Pills including Purchase Return / Debit Note
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val quickTypes = listOf(
+                        InvoiceType.TAX_INVOICE to "Tax Invoice",
+                        InvoiceType.DEBIT_NOTE to "Debit Note (Return)",
+                        InvoiceType.PROFORMA to "Estimate",
+                        InvoiceType.EXPORT_INVOICE to "Export",
+                        InvoiceType.NON_GST_SALE to "Non-GST"
+                    )
+                    quickTypes.forEach { (type, label) ->
+                        FilterChip(
+                            selected = currentType == type,
+                            onClick = {
+                                val switchingToExport = type == InvoiceType.EXPORT_INVOICE
+                                val switchingToNonGst = type == InvoiceType.NON_GST_SALE
+                                val zeroTax = switchingToExport || switchingToNonGst
+                                bill = bill.copy(
+                                    invoiceType = type.key,
+                                    clientGstin = if (zeroTax) "" else bill.clientGstin,
+                                    clientState = if (switchingToExport) "" else bill.clientState,
+                                    clientCountry = if (switchingToExport && bill.clientCountry.equals("India", ignoreCase = true)) "" else bill.clientCountry,
+                                    items = if (zeroTax) bill.items.map { it.copy(taxPercent = 0.0, cessPercent = 0.0) } else bill.items,
+                                    options = bill.options.copy(
+                                        showGst = if (zeroTax) false else type.defaultShowGst,
+                                        isLut = false,
+                                        lutArn = if (zeroTax) "" else bill.options.lutArn
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 DropdownSelector(
                     label = "Document Type",
                     selectedLabel = currentType.label,
@@ -426,6 +466,23 @@ fun InvoiceEditorScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = bill.clientAadhar,
+                        onValueChange = { clean ->
+                            val digits = clean.filter { it.isDigit() }.take(12)
+                            bill = bill.copy(
+                                clientAadhar = digits,
+                                orderDetails = bill.orderDetails.copy(buyerAadharNo = digits)
+                            )
+                        },
+                        label = { Text("Buyer / Consignee Aadhaar / Tax ID (optional)") },
+                        placeholder = { Text("12-digit Aadhaar / Identification Number") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("export_buyer_aadhar_input")
+                    )
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
@@ -454,6 +511,20 @@ fun InvoiceEditorScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = bill.clientAadhar,
+                        onValueChange = { clean ->
+                            val digits = clean.filter { it.isDigit() }.take(12)
+                            bill = bill.copy(clientAadhar = digits)
+                        },
+                        label = { Text("Client Aadhaar Number (optional)") },
+                        placeholder = { Text("12-digit Aadhaar number") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("client_aadhar_input")
+                    )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         DropdownSelector(
