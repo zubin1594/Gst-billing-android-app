@@ -1,6 +1,7 @@
 package com.example.gstbilling.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -11,6 +12,8 @@ import com.example.gstbilling.utils.CloudSyncManager
 import com.example.gstbilling.utils.CloudSyncOutcome
 import com.example.gstbilling.utils.CloudSyncStatus
 import com.example.gstbilling.utils.PasswordUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +47,10 @@ class BillingRepository(
 
     private val counterMutex = Mutex()
     private val syncMutex = Mutex()
-    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val repoExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("BillingRepository", "Unhandled background coroutine error", throwable)
+    }
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + repoExceptionHandler)
     private var autoSyncJob: Job? = null
 
     private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
@@ -214,7 +220,15 @@ class BillingRepository(
                 revision = syncCfg.lastSyncedRevision
             )
             // Pull remote updates on startup
-            repoScope.launch { syncWithCloud(pushLocal = false) }
+            repoScope.launch {
+                try {
+                    syncWithCloud(pushLocal = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e("BillingRepository", "Startup cloud pull failed", t)
+                }
+            }
         }
     }
 
@@ -807,15 +821,30 @@ class BillingRepository(
         autoSyncJob?.cancel()
         autoSyncJob = repoScope.launch {
             delay(1_200L)
-            // Always persist local safety backup to protect user billing records across database migrations
-            runCatching {
+            // Always persist local safety backup atomically to protect user billing records
+            try {
                 val bundle = buildSnapshotBundle()
                 val backupFile = java.io.File(context.filesDir, "gst_billing_autobackup.json")
-                backupFile.writeText(json.encodeToString(bundle))
+                val tmpFile = java.io.File(context.filesDir, "gst_billing_autobackup.json.tmp")
+                tmpFile.writeText(json.encodeToString(bundle))
+                if (!tmpFile.renameTo(backupFile)) {
+                    backupFile.writeText(tmpFile.readText())
+                    tmpFile.delete()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("BillingRepository", "Local auto-backup failed", t)
             }
-            val cfg = cloudSyncSettingsFlow.first()
-            if (cfg.enabled && cfg.autoSyncOnChanges) {
-                syncWithCloud(pushLocal = true)
+            try {
+                val cfg = cloudSyncSettingsFlow.first()
+                if (cfg.enabled && cfg.autoSyncOnChanges) {
+                    syncWithCloud(pushLocal = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("BillingRepository", "Auto cloud sync failed", t)
             }
         }
     }
@@ -880,82 +909,92 @@ class BillingRepository(
     }
 
     suspend fun syncWithCloud(pushLocal: Boolean = true): CloudSyncOutcome<String> = syncMutex.withLock {
-        val cfg = cloudSyncSettingsFlow.first()
-        if (!cfg.enabled) {
-            return@withLock CloudSyncOutcome.Error("Cloud sync is turned off in Settings")
-        }
-        val validationError = CloudSyncManager.validateSettings(cfg)
-        if (validationError != null) {
-            _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = validationError)
-            return@withLock CloudSyncOutcome.Error(validationError)
-        }
-
-        _syncStatus.value = _syncStatus.value.copy(isSyncing = true, message = "Syncing with cloud...")
-        val localBundle = buildSnapshotBundle()
-
-        // Step 1: Pull remote snapshot first so we never overwrite another user's changes
-        val pullResult = CloudSyncManager.pullSnapshot(cfg)
-        if (pullResult is CloudSyncOutcome.Error) {
-            _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pullResult.reason)
-            return@withLock pullResult
-        }
-        val remoteBundle = (pullResult as CloudSyncOutcome.Success).value
-
-        val merged = if (remoteBundle != null) {
-            CloudSyncManager.mergeBundles(localBundle, remoteBundle)
-        } else {
-            localBundle.copy(revision = maxOf(1L, localBundle.revision + 1L))
-        }
-
-        // Apply merged data to local Room DB
-        applyMergedBundle(merged)
-
-        // Step 2: Push merged state if pushLocal == true or server was empty
-        if (pushLocal || remoteBundle == null) {
-            when (val pushResult = CloudSyncManager.pushSnapshot(cfg, merged)) {
-                is CloudSyncOutcome.Error -> {
-                    _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pushResult.reason)
-                    return@withLock pushResult
-                }
-                is CloudSyncOutcome.Success -> {
-                    val now = System.currentTimeMillis()
-                    val msg = "Synced • Rev #${pushResult.revision}"
-                    saveCloudSyncSettings(
-                        cfg.copy(
-                            lastSyncedAt = now,
-                            lastSyncedRevision = pushResult.revision,
-                            lastSyncMessage = msg
-                        )
-                    )
-                    _syncStatus.value = CloudSyncStatus(
-                        isSyncing = false,
-                        lastSuccess = true,
-                        message = msg,
-                        lastSyncedAt = now,
-                        revision = pushResult.revision
-                    )
-                    return@withLock CloudSyncOutcome.Success(msg, pushResult.revision, msg)
-                }
+        try {
+            val cfg = cloudSyncSettingsFlow.first()
+            if (!cfg.enabled) {
+                return@withLock CloudSyncOutcome.Error("Cloud sync is turned off in Settings")
             }
-        } else {
-            val now = System.currentTimeMillis()
-            val rev = remoteBundle.revision
-            val msg = "Up to date • Rev #$rev"
-            saveCloudSyncSettings(
-                cfg.copy(
-                    lastSyncedAt = now,
-                    lastSyncedRevision = rev,
-                    lastSyncMessage = msg
+            val validationError = CloudSyncManager.validateSettings(cfg)
+            if (validationError != null) {
+                _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = validationError)
+                return@withLock CloudSyncOutcome.Error(validationError)
+            }
+
+            _syncStatus.value = _syncStatus.value.copy(isSyncing = true, message = "Syncing with cloud...")
+            val localBundle = buildSnapshotBundle()
+
+            // Step 1: Pull remote snapshot first so we never overwrite another user's changes
+            val pullResult = CloudSyncManager.pullSnapshot(cfg)
+            if (pullResult is CloudSyncOutcome.Error) {
+                _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pullResult.reason)
+                return@withLock pullResult
+            }
+            val remoteBundle = (pullResult as CloudSyncOutcome.Success).value
+
+            val merged = if (remoteBundle != null) {
+                CloudSyncManager.mergeBundles(localBundle, remoteBundle)
+            } else {
+                localBundle.copy(revision = maxOf(1L, localBundle.revision + 1L))
+            }
+
+            // Apply merged data to local Room DB
+            applyMergedBundle(merged)
+
+            // Step 2: Push merged state if pushLocal == true or server was empty
+            if (pushLocal || remoteBundle == null) {
+                when (val pushResult = CloudSyncManager.pushSnapshot(cfg, merged)) {
+                    is CloudSyncOutcome.Error -> {
+                        _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = pushResult.reason)
+                        return@withLock pushResult
+                    }
+                    is CloudSyncOutcome.Success -> {
+                        val now = System.currentTimeMillis()
+                        val msg = "Synced • Rev #${pushResult.revision}"
+                        saveCloudSyncSettings(
+                            cfg.copy(
+                                lastSyncedAt = now,
+                                lastSyncedRevision = pushResult.revision,
+                                lastSyncMessage = msg
+                            )
+                        )
+                        _syncStatus.value = CloudSyncStatus(
+                            isSyncing = false,
+                            lastSuccess = true,
+                            message = msg,
+                            lastSyncedAt = now,
+                            revision = pushResult.revision
+                        )
+                        return@withLock CloudSyncOutcome.Success(msg, pushResult.revision, msg)
+                    }
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                val rev = remoteBundle.revision
+                val msg = "Up to date • Rev #$rev"
+                saveCloudSyncSettings(
+                    cfg.copy(
+                        lastSyncedAt = now,
+                        lastSyncedRevision = rev,
+                        lastSyncMessage = msg
+                    )
                 )
-            )
-            _syncStatus.value = CloudSyncStatus(
-                isSyncing = false,
-                lastSuccess = true,
-                message = msg,
-                lastSyncedAt = now,
-                revision = rev
-            )
-            return@withLock CloudSyncOutcome.Success(msg, rev, msg)
+                _syncStatus.value = CloudSyncStatus(
+                    isSyncing = false,
+                    lastSuccess = true,
+                    message = msg,
+                    lastSyncedAt = now,
+                    revision = rev
+                )
+                return@withLock CloudSyncOutcome.Success(msg, rev, msg)
+            }
+        } catch (e: CancellationException) {
+            _syncStatus.value = _syncStatus.value.copy(isSyncing = false)
+            throw e
+        } catch (t: Throwable) {
+            Log.e("BillingRepository", "Cloud sync error", t)
+            val errMsg = t.message?.takeIf { it.isNotBlank() } ?: "Cloud sync failed"
+            _syncStatus.value = _syncStatus.value.copy(isSyncing = false, lastSuccess = false, message = errMsg)
+            CloudSyncOutcome.Error(errMsg)
         }
     }
 

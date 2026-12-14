@@ -52,10 +52,11 @@ fun ReportsScreen(viewModel: BillingViewModel) {
         }
     }
 
-    if (activeReport != null && activeReport in allowedReports) {
+    val currentReport = activeReport
+    if (currentReport != null && currentReport in allowedReports) {
         BackHandler { activeReport = null }
         ReportViewerScreen(
-            reportId = activeReport!!,
+            reportId = currentReport,
             viewModel = viewModel,
             onBack = { activeReport = null }
         )

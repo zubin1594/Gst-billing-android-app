@@ -76,7 +76,8 @@ fun InvoiceEditorScreen(
     }
     var payStatusChoice by remember(initialBill?.id, initialBill?.invoiceNumber) { mutableStateOf(initialPayStatus) }
     var partialPaidText by remember(initialBill?.id, initialBill?.invoiceNumber) {
-        mutableStateOf(if (initialBill != null && initialBill!!.paidAmount > 0.0) trimDouble(initialBill!!.paidAmount) else "")
+        val paid = initialBill?.paidAmount ?: 0.0
+        mutableStateOf(if (paid > 0.0) trimDouble(paid) else "")
     }
     var paymentAccount by remember(initialBill?.id, initialBill?.invoiceNumber) {
         mutableStateOf(if (GstEngine.isCashMode(initialPayMode)) "cash" else "bank")
@@ -756,7 +757,7 @@ fun InvoiceEditorScreen(
         }
 
         // Line Items List with Accordion (Auto-collapses previous on new product addition)
-        itemsIndexed(bill.items, key = { _, it -> it.id.ifBlank { it.hashCode().toString() } }) { index, item ->
+        itemsIndexed(bill.items, key = { idx, it -> "${idx}_${it.id.ifBlank { "item" }}" }) { index, item ->
             val comp = liveTotals.lines.getOrNull(index)
             val isExpanded = expandedItemIndex == index
             val lineTotal = (comp?.taxable ?: 0.0) + (comp?.tax ?: 0.0) + (comp?.cess ?: 0.0)

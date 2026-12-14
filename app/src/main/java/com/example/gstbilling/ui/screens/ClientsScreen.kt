@@ -247,15 +247,17 @@ fun ClientsScreen(
         }
     }
 
-    if (showForm && editingClient != null) {
-        ClientFormDialog(
-            initial = editingClient!!,
-            onDismiss = { showForm = false },
-            onSave = {
-                viewModel.saveClient(it)
-                showForm = false
-            }
-        )
+    if (showForm) {
+        editingClient?.let { clientToEdit ->
+            ClientFormDialog(
+                initial = clientToEdit,
+                onDismiss = { showForm = false },
+                onSave = {
+                    viewModel.saveClient(it)
+                    showForm = false
+                }
+            )
+        }
     }
 }
 

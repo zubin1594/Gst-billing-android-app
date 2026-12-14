@@ -176,9 +176,9 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                         }
                     }
 
-                    if (!errorMsg.isNullOrBlank()) {
+                    errorMsg?.takeIf { it.isNotBlank() }?.let { message ->
                         Text(
-                            text = errorMsg!!,
+                            text = message,
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusOverdue,
                             fontWeight = FontWeight.SemiBold

@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -44,15 +43,34 @@ fun CrmGlassBackdrop(
             .fillMaxSize()
             .background(bg)
     ) {
-        // Multi-point Gaussian-blurred atmospheric CRM lighting mesh
+        // Lightweight multi-point radial gradient glow (no hardware blur offscreen buffers)
         Box(
             modifier = Modifier
-                .size(320.dp)
+                .size(340.dp)
                 .offset(x = (-90).dp, y = (-50).dp)
-                .blur(80.dp)
                 .background(
                     brush = Brush.radialGradient(
-                        colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent)
+                        colors = listOf(
+                            primary.copy(alpha = 0.16f),
+                            primary.copy(alpha = 0.06f),
+                            Color.Transparent
+                        )
+                    ),
+                    shape = CircleShape
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(300.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 90.dp, y = 140.dp)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            secondary.copy(alpha = 0.14f),
+                            secondary.copy(alpha = 0.05f),
+                            Color.Transparent
+                        )
                     ),
                     shape = CircleShape
                 )
@@ -60,12 +78,15 @@ fun CrmGlassBackdrop(
         Box(
             modifier = Modifier
                 .size(280.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 90.dp, y = 140.dp)
-                .blur(80.dp)
+                .align(Alignment.CenterStart)
+                .offset(x = (-60).dp, y = 180.dp)
                 .background(
                     brush = Brush.radialGradient(
-                        colors = listOf(secondary.copy(alpha = 0.18f), Color.Transparent)
+                        colors = listOf(
+                            tertiary.copy(alpha = 0.11f),
+                            tertiary.copy(alpha = 0.04f),
+                            Color.Transparent
+                        )
                     ),
                     shape = CircleShape
                 )
@@ -73,25 +94,15 @@ fun CrmGlassBackdrop(
         Box(
             modifier = Modifier
                 .size(260.dp)
-                .align(Alignment.CenterStart)
-                .offset(x = (-60).dp, y = 180.dp)
-                .blur(80.dp)
-                .background(
-                    brush = Brush.radialGradient(
-                        colors = listOf(tertiary.copy(alpha = 0.14f), Color.Transparent)
-                    ),
-                    shape = CircleShape
-                )
-        )
-        Box(
-            modifier = Modifier
-                .size(240.dp)
                 .align(Alignment.BottomEnd)
                 .offset(x = 60.dp, y = (-20).dp)
-                .blur(80.dp)
                 .background(
                     brush = Brush.radialGradient(
-                        colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent)
+                        colors = listOf(
+                            primary.copy(alpha = 0.12f),
+                            primary.copy(alpha = 0.04f),
+                            Color.Transparent
+                        )
                     ),
                     shape = CircleShape
                 )
