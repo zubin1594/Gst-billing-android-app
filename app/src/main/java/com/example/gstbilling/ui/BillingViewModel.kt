@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.gstbilling.data.repository.BillingRepository
 import com.example.gstbilling.domain.*
+import com.example.gstbilling.utils.CloudSyncManager
 import com.example.gstbilling.utils.CloudSyncOutcome
 import com.example.gstbilling.utils.CloudSyncStatus
 import kotlinx.coroutines.CancellationException
@@ -15,6 +16,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+enum class AuthGateState {
+    LOADING,
+    LOGGED_OUT,
+    LOGGED_IN
+}
 
 data class AttentionSummary(
     val overdueCount: Int = 0,
@@ -52,13 +59,13 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 Log.e("BillingViewModel", "Initialization error", t)
             }
         }
-        // Fast background pull every 45s while app is open and cloud sync is enabled
+        // Fast background pull every 30s while app is open and cloud sync is enabled
         launchSafe {
             while (isActive) {
-                delay(45_000L)
+                delay(30_000L)
                 try {
                     val cfg = syncSettings.value
-                    if (cfg.enabled && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
+                    if (cfg.enabled && cfg.apiKey.isNotBlank() && cfg.autoSyncOnChanges && !syncStatus.value.isSyncing) {
                         repo.syncWithCloud(pushLocal = false)
                     }
                 } catch (e: CancellationException) {
@@ -68,13 +75,13 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
                 }
             }
         }
-        // Automatic full bidirectional cloud sync every 5 minutes across all devices
+        // Automatic full bidirectional cloud sync every 3 minutes across Admin, Manager & Staff
         launchSafe {
             while (isActive) {
-                delay(5 * 60 * 1000L) // 5 minutes
+                delay(3 * 60 * 1000L)
                 try {
                     val cfg = syncSettings.value
-                    if (cfg.enabled && !syncStatus.value.isSyncing) {
+                    if (cfg.enabled && cfg.apiKey.isNotBlank() && !syncStatus.value.isSyncing) {
                         repo.syncWithCloud(pushLocal = true)
                     }
                 } catch (e: CancellationException) {
@@ -98,31 +105,27 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     val users: StateFlow<List<AppUser>> = repo.usersFlow.safeStateIn(emptyList())
 
     val currentUser: StateFlow<AppUser?> = combine(users, repo.loggedInUserIdFlow) { list, id ->
-        if (list.isEmpty()) null
-        else if (id != null) list.firstOrNull { it.id == id && it.active }
-        else {
-            val anyPasswordSet = list.any { it.passwordHash.isNotBlank() }
-            if (!anyPasswordSet) list.firstOrNull { it.role == UserRole.ADMIN && it.active } ?: list.firstOrNull()
-            else null
-        }
+        if (id.isNullOrBlank() || list.isEmpty()) null
+        else list.firstOrNull { it.id == id && it.active }
     }.safeStateIn(null)
 
     val currentPermissions: StateFlow<UserPermissions> = currentUser.map { user ->
-        user?.effectivePermissions ?: UserPermissions.fullAdmin()
-    }.safeStateIn(UserPermissions.fullAdmin())
+        user?.effectivePermissions ?: UserPermissions.defaultStaff()
+    }.safeStateIn(UserPermissions.defaultStaff())
 
     val isAdmin: StateFlow<Boolean> = currentUser.map { user ->
-        user == null || user.role == UserRole.ADMIN
-    }.safeStateIn(true)
-
-    val requiresLogin: StateFlow<Boolean> = combine(users, repo.loggedInUserIdFlow) { list, id ->
-        if (list.isEmpty()) false
-        else {
-            val matched = id?.let { uid -> list.firstOrNull { it.id == uid && it.active } }
-            val anyPasswordSet = list.any { it.passwordHash.isNotBlank() }
-            matched == null && (anyPasswordSet || list.size > 1)
-        }
+        user?.role == UserRole.ADMIN
     }.safeStateIn(false)
+
+    val authGateState: StateFlow<AuthGateState> = combine(users, repo.loggedInUserIdFlow) { list, id ->
+        if (id.isNullOrBlank()) AuthGateState.LOGGED_OUT
+        else if (list.isEmpty()) AuthGateState.LOADING
+        else if (list.any { it.id == id && it.active }) AuthGateState.LOGGED_IN
+        else AuthGateState.LOGGED_OUT
+    }.safeStateIn(AuthGateState.LOADING)
+
+    val requiresLogin: StateFlow<Boolean> = authGateState.map { it != AuthGateState.LOGGED_IN }
+        .safeStateIn(true)
 
     // ---- Cloud Sync ----
     val syncSettings: StateFlow<CloudSyncSettings> = repo.cloudSyncSettingsFlow
@@ -368,12 +371,34 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
     }
 
     // ---- Auth & Team User Actions ----
-    fun login(username: String, password: String, onResult: (Result<AppUser>) -> Unit = {}) {
+    fun setupFirstTimeAdmin(
+        displayName: String,
+        username: String,
+        password: String,
+        onResult: (Result<AppUser>) -> Unit = {}
+    ) {
         launchSafe {
-            val result = repo.authenticateUser(username, password)
+            val result = repo.setupFirstTimeAdmin(displayName, username, password)
+            result.onSuccess { user ->
+                notify("Welcome ${user.displayName}! Admin workspace ready.")
+            }.onFailure { err ->
+                notify(err.message ?: "Admin setup failed")
+            }
+            onResult(result)
+        }
+    }
+
+    fun login(
+        username: String,
+        password: String,
+        expectedRole: UserRole? = null,
+        onResult: (Result<AppUser>) -> Unit = {}
+    ) {
+        launchSafe {
+            val result = repo.authenticateUser(username, password, expectedRole)
             result.onSuccess { user ->
                 notify("Signed in as ${user.displayName} (${user.role.label})")
-                if (syncSettings.value.enabled) {
+                if (syncSettings.value.enabled && syncSettings.value.apiKey.isNotBlank()) {
                     repo.syncWithCloud(pushLocal = false)
                 }
             }.onFailure { err ->
@@ -383,10 +408,40 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         }
     }
 
+    fun loginWithCloud(
+        serverUrl: String,
+        workspaceId: String,
+        username: String,
+        password: String,
+        expectedRole: UserRole,
+        onResult: (Result<AppUser>) -> Unit = {}
+    ) {
+        launchSafe {
+            val result = repo.loginWithCloudServer(
+                serverUrl = serverUrl,
+                workspaceId = workspaceId,
+                username = username,
+                plainPassword = password,
+                expectedRole = expectedRole
+            )
+            result.onSuccess { user ->
+                notify("Connected & signed in as ${user.displayName} (${user.role.label})")
+            }.onFailure { err ->
+                notify(err.message ?: "Cloud sign-in failed")
+            }
+            onResult(result)
+        }
+    }
+
+    fun generateTeamLinkCode(): String {
+        val cfg = syncSettings.value
+        return CloudSyncManager.encodeTeamLinkCode(cfg.serverUrl, cfg.workspaceId)
+    }
+
     fun switchUserLock() {
         launchSafe {
-            repo.setLoggedInUserId(null)
-            notify("Signed out — select account to continue")
+            repo.logoutCurrentUser()
+            notify("Signed out — choose Admin, Manager, or Staff to sign in")
         }
     }
 

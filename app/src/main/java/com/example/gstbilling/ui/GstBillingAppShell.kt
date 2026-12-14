@@ -105,10 +105,21 @@ private fun isDestinationAllowed(route: Any, perms: UserPermissions, isAdmin: Bo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GstBillingAppShell(viewModel: BillingViewModel) {
-    val requiresLogin by viewModel.requiresLogin.collectAsStateWithLifecycle()
-    if (requiresLogin) {
-        LoginGateScreen(viewModel)
-        return
+    val authGateState by viewModel.authGateState.collectAsStateWithLifecycle()
+    when (authGateState) {
+        AuthGateState.LOADING -> {
+            CrmGlassBackdrop {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            return
+        }
+        AuthGateState.LOGGED_OUT -> {
+            LoginGateScreen(viewModel)
+            return
+        }
+        AuthGateState.LOGGED_IN -> Unit
     }
 
     val navController = rememberNavController()

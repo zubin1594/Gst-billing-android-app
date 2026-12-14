@@ -1,5 +1,9 @@
 package com.example.gstbilling.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +41,7 @@ import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
 import com.example.gstbilling.ui.theme.StatusPartial
+import com.example.gstbilling.utils.CloudSyncManager
 import java.util.UUID
 
 @Composable
@@ -43,13 +49,37 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
     val users by viewModel.users.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val syncSettings by viewModel.syncSettings.collectAsStateWithLifecycle()
-    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
 
-    var selectedUsername by remember(users) { mutableStateOf(users.firstOrNull { it.active }?.username ?: "admin") }
+    val hasLocalAdminPassword = remember(users) {
+        users.any { it.role == UserRole.ADMIN && it.passwordHash.isNotBlank() }
+    }
+
+    var selectedRole by remember { mutableStateOf(UserRole.ADMIN) }
+    // On Admin tab, if no local Admin password is set yet, let user pick First-Time Setup or Cloud Login
+    var adminSetupMode by remember(hasLocalAdminPassword, syncSettings.serverUrl) {
+        mutableStateOf(!hasLocalAdminPassword && syncSettings.serverUrl.isBlank())
+    }
+
+    var ownerName by remember { mutableStateOf("Owner (Admin)") }
+    var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+
+    var serverUrl by remember(syncSettings.serverUrl) { mutableStateOf(syncSettings.serverUrl) }
+    var workspaceId by remember(syncSettings.workspaceId) { mutableStateOf(syncSettings.workspaceId) }
+    var linkCodeInput by remember { mutableStateOf("") }
+    var editingServer by remember(syncSettings.serverUrl) { mutableStateOf(syncSettings.serverUrl.isBlank()) }
+    var showManualServer by remember { mutableStateOf(false) }
+
+    var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val selectedUser = users.firstOrNull { it.username.equals(selectedUsername, ignoreCase = true) }
+    val isServerLinked = serverUrl.isNotBlank() && workspaceId.isNotBlank() &&
+        CloudSyncManager.validateServerAndWorkspace(serverUrl, workspaceId) == null
+
+    val roleUsersOnDevice = remember(users, selectedRole) {
+        users.filter { it.active && it.role == selectedRole && it.passwordHash.isNotBlank() }
+    }
 
     CrmGlassBackdrop {
         Box(
@@ -57,13 +87,13 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(20.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
             Card(
                 shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -73,9 +103,10 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
+                        .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Header
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(
                             shape = CircleShape,
@@ -84,7 +115,11 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.Default.Security,
+                                    imageVector = when (selectedRole) {
+                                        UserRole.ADMIN -> Icons.Default.AdminPanelSettings
+                                        UserRole.MANAGER -> Icons.Default.Security
+                                        UserRole.USER -> Icons.Default.Person
+                                    },
                                     contentDescription = "Workspace Sign-In",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(26.dp)
@@ -93,45 +128,337 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = activeProfile.businessName.ifBlank { "CRM Billing Workspace" },
+                                text = activeProfile.businessName.takeIf { it.isNotBlank() && it != "My Business" }
+                                    ?: "GST Billing CRM",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Sign in with your Admin or Staff account",
+                                text = "Select your role to sign in & sync",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    // Quick account chips
-                    val activeUsers = users.filter { it.active }
-                    if (activeUsers.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Select Account",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    // Role Selector: Admin | Manager | Staff
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Login As",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CrmSegmentedPill(
+                                selected = selectedRole == UserRole.ADMIN,
+                                label = "Admin",
+                                onClick = {
+                                    selectedRole = UserRole.ADMIN
+                                    errorMsg = null
+                                },
+                                modifier = Modifier.weight(1f).testTag("login_role_admin")
                             )
+                            CrmSegmentedPill(
+                                selected = selectedRole == UserRole.MANAGER,
+                                label = "Manager",
+                                onClick = {
+                                    selectedRole = UserRole.MANAGER
+                                    adminSetupMode = false
+                                    errorMsg = null
+                                },
+                                modifier = Modifier.weight(1f).testTag("login_role_manager")
+                            )
+                            CrmSegmentedPill(
+                                selected = selectedRole == UserRole.USER,
+                                label = "Staff",
+                                onClick = {
+                                    selectedRole = UserRole.USER
+                                    adminSetupMode = false
+                                    errorMsg = null
+                                },
+                                modifier = Modifier.weight(1f).testTag("login_role_staff")
+                            )
+                        }
+                    }
+
+                    // Role description banner
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f)
+                    ) {
+                        Text(
+                            text = when (selectedRole) {
+                                UserRole.ADMIN -> "Admin / Owner: Full access to all bills, Profit & Loss, Cash & Bank, Team & Cloud Sync."
+                                UserRole.MANAGER -> "Manager: Manage bills, inventory & cash/bank synced across Admin and Staff."
+                                UserRole.USER -> "Staff: Sign in with the ID & password set by Admin. All bills sync automatically."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+
+                    // On Admin tab without local password yet: offer New Business Setup vs Cloud Login
+                    if (selectedRole == UserRole.ADMIN && !hasLocalAdminPassword) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CrmSegmentedPill(
+                                selected = adminSetupMode,
+                                label = "New Setup",
+                                onClick = { adminSetupMode = true; errorMsg = null },
+                                modifier = Modifier.weight(1f).testTag("admin_mode_new_setup")
+                            )
+                            CrmSegmentedPill(
+                                selected = !adminSetupMode,
+                                label = "Cloud Login",
+                                onClick = { adminSetupMode = false; errorMsg = null },
+                                modifier = Modifier.weight(1f).testTag("admin_mode_cloud_login")
+                            )
+                        }
+                    }
+
+                    // ---- PATH A: First-Time Local Admin Setup ----
+                    if (selectedRole == UserRole.ADMIN && adminSetupMode && !hasLocalAdminPassword) {
+                        OutlinedTextField(
+                            value = ownerName,
+                            onValueChange = { ownerName = it; errorMsg = null },
+                            label = { Text("Owner / Admin Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("setup_admin_name")
+                        )
+                        OutlinedTextField(
+                            value = username.ifBlank { "admin" },
+                            onValueChange = { username = it.replace(" ", "").lowercase(); errorMsg = null },
+                            label = { Text("Admin Username (Login ID)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("setup_admin_username")
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; errorMsg = null },
+                            label = { Text("Create Admin Password (min 4 chars) *") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("setup_admin_password")
+                        )
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it; errorMsg = null },
+                            label = { Text("Confirm Password *") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("setup_admin_confirm_password")
+                        )
+
+                        errorMsg?.takeIf { it.isNotBlank() }?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusOverdue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val chosenUser = username.ifBlank { "admin" }.trim().lowercase()
+                                if (password.length < 4) {
+                                    errorMsg = "Password must be at least 4 characters"
+                                    return@Button
+                                }
+                                if (password != confirmPassword) {
+                                    errorMsg = "Passwords do not match"
+                                    return@Button
+                                }
+                                isLoading = true
+                                errorMsg = null
+                                viewModel.setupFirstTimeAdmin(ownerName, chosenUser, password) { res ->
+                                    isLoading = false
+                                    res.onFailure { errorMsg = it.message ?: "Setup failed" }
+                                        .onSuccess {
+                                            password = ""
+                                            confirmPassword = ""
+                                        }
+                                }
+                            },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("setup_admin_submit_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text("Create Admin & Start")
+                        }
+                    } else {
+                        // ---- PATH B: Admin / Manager / Staff Sign-In (Cloud Auto-Link + Offline Support) ----
+
+                        // Workspace Server Connection Pill / Link Code Input
+                        if (isServerLinked && !editingServer) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = StatusPaid.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, StatusPaid.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CloudDone,
+                                            contentDescription = "Server Linked",
+                                            tint = StatusPaid,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Linked: $workspaceId",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = StatusPaid,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = serverUrl.removePrefix("https://").removePrefix("http://"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    TextButton(onClick = { editingServer = true }) {
+                                        Text("Change")
+                                    }
+                                }
+                            }
+                        } else if (selectedRole != UserRole.ADMIN || !hasLocalAdminPassword || editingServer) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Connect to Business Server",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (isServerLinked) {
+                                            TextButton(onClick = { editingServer = false }) { Text("Done") }
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = linkCodeInput,
+                                        onValueChange = { raw ->
+                                            linkCodeInput = raw
+                                            errorMsg = null
+                                            val decoded = CloudSyncManager.decodeTeamLinkCode(raw)
+                                            if (decoded != null) {
+                                                serverUrl = decoded.first
+                                                workspaceId = decoded.second
+                                                editingServer = false
+                                                linkCodeInput = ""
+                                            }
+                                        },
+                                        label = { Text("Paste Team Link Code from Admin") },
+                                        placeholder = { Text("GSTLINK:...") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("login_team_link_code")
+                                    )
+                                    TextButton(
+                                        onClick = { showManualServer = !showManualServer },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            if (showManualServer) "Hide manual server fields"
+                                            else "Or enter Server URL & Workspace ID manually",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    if (showManualServer) {
+                                        OutlinedTextField(
+                                            value = serverUrl,
+                                            onValueChange = { serverUrl = it.trim(); errorMsg = null },
+                                            label = { Text("Sync Server URL") },
+                                            placeholder = { Text("https://yourdomain.com/gst-sync/sync.php") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("login_server_url_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = workspaceId,
+                                            onValueChange = { workspaceId = it.replace(" ", ""); errorMsg = null },
+                                            label = { Text("Workspace ID") },
+                                            placeholder = { Text("my-company-01") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("login_workspace_id_input")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick saved account pills for the selected role on this device
+                        if (roleUsersOnDevice.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                activeUsers.take(4).forEach { u ->
-                                    val chosen = u.username.equals(selectedUsername, ignoreCase = true)
+                                roleUsersOnDevice.take(3).forEach { u ->
+                                    val chosen = u.username.equals(username, ignoreCase = true)
                                     FilterChip(
                                         selected = chosen,
                                         onClick = {
-                                            selectedUsername = u.username
+                                            username = u.username
                                             errorMsg = null
                                         },
                                         shape = RoundedCornerShape(50),
                                         label = {
                                             Text(
-                                                "${u.displayName.substringBefore(" ")} (${if (u.role == UserRole.ADMIN) "Admin" else "Staff"})",
+                                                u.displayName.substringBefore(" "),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -140,78 +467,132 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                                 }
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = selectedUsername,
-                        onValueChange = { selectedUsername = it; errorMsg = null },
-                        label = { Text("Username") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("login_username_input")
-                    )
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it.replace(" ", "").lowercase(); errorMsg = null },
+                            label = {
+                                Text(
+                                    when (selectedRole) {
+                                        UserRole.ADMIN -> "Admin Username *"
+                                        UserRole.MANAGER -> "Manager Username (ID) *"
+                                        UserRole.USER -> "Staff Username (ID) *"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("login_username_input")
+                        )
 
-                    if (selectedUser == null || selectedUser.passwordHash.isNotBlank()) {
                         OutlinedTextField(
                             value = password,
                             onValueChange = { password = it; errorMsg = null },
-                            label = { Text("Password / PIN") },
+                            label = { Text("Password / PIN *") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().testTag("login_password_input")
                         )
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                        ) {
+
+                        errorMsg?.takeIf { it.isNotBlank() }?.let { message ->
                             Text(
-                                text = "No password set on '${selectedUser.username}' yet. Tap Sign In and set a password in Team & Users.",
+                                text = message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(12.dp)
+                                color = StatusOverdue,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                    }
 
-                    errorMsg?.takeIf { it.isNotBlank() }?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusOverdue,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                        Button(
+                            onClick = {
+                                val cleanUser = username.trim().lowercase()
+                                if (cleanUser.isBlank() || password.isBlank()) {
+                                    errorMsg = "Enter both Username and Password"
+                                    return@Button
+                                }
+                                // Decode link code if user pasted it and didn't blur yet
+                                if (linkCodeInput.isNotBlank()) {
+                                    CloudSyncManager.decodeTeamLinkCode(linkCodeInput)?.let { (u, w) ->
+                                        serverUrl = u
+                                        workspaceId = w
+                                        linkCodeInput = ""
+                                    }
+                                }
+                                val hasServer = serverUrl.isNotBlank() && workspaceId.isNotBlank() &&
+                                    CloudSyncManager.validateServerAndWorkspace(serverUrl, workspaceId) == null
+                                val localMatchExists = users.any {
+                                    it.username.equals(cleanUser, ignoreCase = true) && it.passwordHash.isNotBlank()
+                                }
 
-                    Button(
-                        onClick = {
-                            viewModel.login(selectedUsername, password) { res ->
-                                res.onFailure { errorMsg = it.message ?: "Invalid credentials" }
-                                    .onSuccess { password = "" }
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("login_submit_button")
-                    ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Sign In to Workspace")
-                    }
+                                isLoading = true
+                                errorMsg = null
 
-                    if (syncSettings.enabled) {
-                        OutlinedButton(
-                            onClick = { viewModel.syncNow(pushLocal = false) },
+                                if (hasServer) {
+                                    // Authenticate directly on cloud server so device auto-links & pulls all bills
+                                    viewModel.loginWithCloud(
+                                        serverUrl = serverUrl,
+                                        workspaceId = workspaceId,
+                                        username = cleanUser,
+                                        password = password,
+                                        expectedRole = selectedRole
+                                    ) { cloudRes ->
+                                        if (cloudRes.isSuccess) {
+                                            isLoading = false
+                                            password = ""
+                                        } else {
+                                            val errText = cloudRes.exceptionOrNull()?.message.orEmpty()
+                                            val networkFailure = errText.contains("Cannot reach", ignoreCase = true)
+                                            if (networkFailure && localMatchExists) {
+                                                // Offline fallback if this account is already synced on this device
+                                                viewModel.login(cleanUser, password, selectedRole) { localRes ->
+                                                    isLoading = false
+                                                    localRes.onSuccess { password = "" }
+                                                        .onFailure { errorMsg = it.message ?: errText }
+                                                }
+                                            } else {
+                                                isLoading = false
+                                                errorMsg = errText.ifBlank { "Sign-in failed" }
+                                            }
+                                        }
+                                    }
+                                } else if (localMatchExists) {
+                                    viewModel.login(cleanUser, password, selectedRole) { localRes ->
+                                        isLoading = false
+                                        localRes.onSuccess { password = "" }
+                                            .onFailure { errorMsg = it.message ?: "Invalid credentials" }
+                                    }
+                                } else {
+                                    isLoading = false
+                                    errorMsg = "Paste the Team Link Code from Admin (or enter Server URL & Workspace ID) to link this phone and sign in."
+                                    editingServer = true
+                                }
+                            },
+                            enabled = !isLoading,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("login_submit_button")
                         ) {
-                            Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
                             Spacer(Modifier.width(8.dp))
-                            Text(if (syncStatus.isSyncing) "Syncing team accounts..." else "Pull Team Accounts from Cloud")
+                            Text(
+                                when (selectedRole) {
+                                    UserRole.ADMIN -> if (isLoading) "Signing in..." else "Sign In as Admin"
+                                    UserRole.MANAGER -> if (isLoading) "Linking & Signing in..." else "Sign In as Manager"
+                                    UserRole.USER -> if (isLoading) "Linking & Signing in..." else "Sign In as Staff"
+                                }
+                            )
                         }
                     }
                 }
@@ -222,10 +603,12 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
 
 @Composable
 fun TeamUsersScreen(viewModel: BillingViewModel) {
+    val context = LocalContext.current
     val users by viewModel.users.collectAsStateWithLifecycle()
     val bills by viewModel.bills.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val syncSettings by viewModel.syncSettings.collectAsStateWithLifecycle()
 
     val monthOptions = remember { GstEngine.getMonthOptions(12).map { it.value to it.label } }
     var selectedMonth by remember { mutableStateOf(monthOptions.firstOrNull()?.first ?: GstEngine.localToday().take(7)) }
@@ -247,8 +630,11 @@ fun TeamUsersScreen(viewModel: BillingViewModel) {
     }
 
     val adminCount = users.count { it.role == UserRole.ADMIN && it.active }
-    val staffCount = users.count { it.role == UserRole.USER && it.active }
+    val staffCount = users.count { it.role != UserRole.ADMIN && it.active }
     val anyPasswordProtected = users.any { it.passwordHash.isNotBlank() }
+    val teamLinkCode = remember(syncSettings.serverUrl, syncSettings.workspaceId) {
+        CloudSyncManager.encodeTeamLinkCode(syncSettings.serverUrl, syncSettings.workspaceId)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -337,6 +723,78 @@ fun TeamUsersScreen(viewModel: BillingViewModel) {
                             Text("Switch")
                         }
                     }
+                }
+            }
+        }
+
+        // Shareable Team Link Code Card for connecting Manager & Staff phones securely
+        item {
+            SectionCard(
+                title = "Team Multi-Device Link Code",
+                subtitle = if (teamLinkCode.isNotBlank())
+                    "Share this code with Manager/Staff phones. They paste it once and sign in with the Username & Password you set below—all bills sync automatically."
+                else
+                    "Enable Cloud Sync in Settings & Sync first so Manager & Staff phones can log in remotely and sync all bills."
+            ) {
+                if (teamLinkCode.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = teamLinkCode,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Team Link Code", teamLinkCode))
+                                viewModel.notify("Team Link Code copied! Send it to your Staff/Manager.")
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("copy_team_link_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Code")
+                        }
+                        Button(
+                            onClick = {
+                                val inviteText = buildString {
+                                    appendLine("GST Billing App — Team Login Invite")
+                                    appendLine("1. Open the app and select Manager or Staff.")
+                                    appendLine("2. Paste this Team Link Code:")
+                                    appendLine(teamLinkCode)
+                                    appendLine("3. Enter the Username & Password shared by Admin and tap Sign In.")
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, inviteText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Team Link Code"))
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("share_team_link_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Invite")
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Tip: Master Secret API Key is never shared in the Team Link Code. Staff/Manager phones authenticate using their own username & password.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -697,7 +1155,12 @@ private fun UserEditorDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text(if (initialUser.passwordHash.isBlank()) "Set Password / PIN" else "New Password (leave blank to keep)") },
+                    label = {
+                        Text(
+                            if (isNew || initialUser.passwordHash.isBlank()) "Set Password (min 4 chars) *"
+                            else "New Password (leave blank to keep)"
+                        )
+                    },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -884,6 +1347,7 @@ private fun UserEditorDialog(
             }
         },
         confirmButton = {
+            val passwordRequiredMissing = (isNew || initialUser.passwordHash.isBlank()) && password.trim().length < 4
             Button(
                 onClick = {
                     val updated = initialUser.copy(
@@ -907,6 +1371,7 @@ private fun UserEditorDialog(
                     )
                     onSave(updated, password.takeIf { it.isNotBlank() })
                 },
+                enabled = username.trim().length >= 3 && !passwordRequiredMissing,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.testTag("save_team_user_button")
             ) {

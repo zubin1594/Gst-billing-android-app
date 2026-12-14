@@ -32,6 +32,9 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
+        env:
+          DEFAULT_SYNC_SERVER_URL: ${{ vars.DEFAULT_SYNC_SERVER_URL }}
+          DEFAULT_SYNC_WORKSPACE_ID: ${{ vars.DEFAULT_SYNC_WORKSPACE_ID }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK Artifact

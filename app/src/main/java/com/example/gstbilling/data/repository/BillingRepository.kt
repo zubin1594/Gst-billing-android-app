@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.gstbilling.BuildConfig
 import com.example.gstbilling.data.db.*
 import com.example.gstbilling.domain.*
 import com.example.gstbilling.utils.CloudSyncManager
@@ -189,6 +190,8 @@ class BillingRepository(
         }
         val existingUsers = dao.getAllUsers()
         if (existingUsers.isEmpty()) {
+            // Seed placeholder local admin WITHOUT auto-logging in, so fresh installs
+            // always show the Admin / Manager / Staff start screen instead of opening Admin.
             val defaultAdmin = AppUser(
                 id = DEFAULT_ADMIN_ID,
                 displayName = "Owner (Admin)",
@@ -200,18 +203,19 @@ class BillingRepository(
                 active = true
             )
             dao.upsertUser(defaultAdmin.toEntity(json))
-            setLoggedInUserId(defaultAdmin.id)
-        } else {
-            val currentId = loggedInUserIdFlow.first()
-            val users = existingUsers.map { it.toDomain(json) }
-            val anyPasswordSet = users.any { it.passwordHash.isNotBlank() }
-            if (currentId == null && !anyPasswordSet) {
-                val admin = users.firstOrNull { it.role == UserRole.ADMIN && it.active } ?: users.first()
-                setLoggedInUserId(admin.id)
-            }
         }
-        val syncCfg = cloudSyncSettingsFlow.first()
-        if (syncCfg.enabled) {
+
+        // Pre-populate non-secret server URL / workspace if configured at build time
+        var syncCfg = cloudSyncSettingsFlow.first()
+        if (syncCfg.serverUrl.isBlank() && BuildConfig.DEFAULT_SYNC_SERVER_URL.isNotBlank()) {
+            syncCfg = syncCfg.copy(
+                serverUrl = BuildConfig.DEFAULT_SYNC_SERVER_URL.trim(),
+                workspaceId = BuildConfig.DEFAULT_SYNC_WORKSPACE_ID.trim().ifBlank { syncCfg.workspaceId }
+            )
+            saveCloudSyncSettings(syncCfg)
+        }
+
+        if (syncCfg.enabled && syncCfg.apiKey.isNotBlank()) {
             _syncStatus.value = CloudSyncStatus(
                 isSyncing = false,
                 lastSuccess = if (syncCfg.lastSyncedAt > 0L) true else null,
@@ -233,24 +237,180 @@ class BillingRepository(
     }
 
     // ---- Users, Admins & Authentication ----
-    suspend fun authenticateUser(username: String, plainPassword: String): Result<AppUser> {
+    suspend fun setupFirstTimeAdmin(
+        displayName: String,
+        username: String,
+        plainPassword: String
+    ): Result<AppUser> {
+        val cleanUsername = username.trim().lowercase()
+        if (cleanUsername.length < 3) {
+            return Result.failure(IllegalArgumentException("Admin username must be at least 3 characters"))
+        }
+        if (plainPassword.length < 4) {
+            return Result.failure(IllegalArgumentException("Please choose a password of at least 4 characters"))
+        }
+        val allUsers = dao.getAllUsers().map { it.toDomain(json) }
+        val existingAdminWithPassword = allUsers.any { it.role == UserRole.ADMIN && it.passwordHash.isNotBlank() }
+        if (existingAdminWithPassword) {
+            return Result.failure(IllegalStateException("Admin password is already set. Please sign in with your password."))
+        }
+        val hashed = PasswordUtils.hashPassword(plainPassword)
+        val now = System.currentTimeMillis()
+        val existingDefault = allUsers.firstOrNull { it.role == UserRole.ADMIN }
+        val adminUser = AppUser(
+            id = existingDefault?.id ?: DEFAULT_ADMIN_ID,
+            displayName = displayName.trim().ifBlank { "Owner (Admin)" },
+            username = cleanUsername,
+            passwordHash = hashed.hashBase64,
+            passwordSalt = hashed.saltBase64,
+            role = UserRole.ADMIN,
+            permissions = UserPermissions.fullAdmin(),
+            active = true,
+            createdAt = existingDefault?.createdAt ?: now,
+            updatedAt = now
+        )
+        dao.upsertUser(adminUser.toEntity(json))
+        setLoggedInUserId(adminUser.id)
+        scheduleAutoSync()
+        return Result.success(adminUser)
+    }
+
+    suspend fun authenticateUser(
+        username: String,
+        plainPassword: String,
+        expectedRole: UserRole? = null
+    ): Result<AppUser> {
         val normalized = username.trim().lowercase()
+        if (normalized.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter your username"))
+        }
         val users = dao.getAllUsers().map { it.toDomain(json) }
         val user = users.firstOrNull { it.username.trim().lowercase() == normalized }
-            ?: return Result.failure(IllegalArgumentException("User not found"))
+            ?: return Result.failure(IllegalArgumentException("Account '$normalized' not found on this device. Connect to your Cloud Sync server to sign in."))
         if (!user.active) {
             return Result.failure(IllegalStateException("This user account is disabled by Admin"))
         }
+        if (expectedRole != null && user.role != expectedRole) {
+            return Result.failure(
+                IllegalArgumentException("This account is ${user.role.label}, not ${expectedRole.label}. Please select the ${user.role.label} tab.")
+            )
+        }
         if (user.passwordHash.isBlank()) {
-            // Password not configured yet on this account
-            setLoggedInUserId(user.id)
-            return Result.success(user)
+            return Result.failure(IllegalStateException("Password is not set on this account yet. Complete First-Time Admin Setup or ask Admin to set a password."))
         }
         if (!PasswordUtils.verifyPassword(plainPassword, user.passwordHash, user.passwordSalt)) {
             return Result.failure(IllegalArgumentException("Incorrect password"))
         }
         setLoggedInUserId(user.id)
         return Result.success(user)
+    }
+
+    /**
+     * Authenticates Admin / Manager / Staff directly against the Cloud Sync server using the
+     * username & password created by Admin, links this device automatically with a signed
+     * session token, and imports all synced bills & business data.
+     */
+    suspend fun loginWithCloudServer(
+        serverUrl: String,
+        workspaceId: String,
+        username: String,
+        plainPassword: String,
+        expectedRole: UserRole
+    ): Result<AppUser> {
+        val cleanUrl = serverUrl.trim()
+        val cleanWs = workspaceId.trim()
+        val outcome = CloudSyncManager.loginWithCredentials(
+            serverUrl = cleanUrl,
+            workspaceId = cleanWs,
+            username = username,
+            password = plainPassword,
+            expectedRole = expectedRole
+        )
+        return when (outcome) {
+            is CloudSyncOutcome.Error -> Result.failure(IllegalStateException(outcome.reason))
+            is CloudSyncOutcome.Success -> {
+                val res = outcome.value
+                val now = System.currentTimeMillis()
+                val statusMsg = "Linked • Rev #${res.revision}"
+                val newSettings = CloudSyncSettings(
+                    enabled = true,
+                    serverUrl = cleanUrl,
+                    workspaceId = res.workspaceId,
+                    apiKey = res.token,
+                    autoSyncOnChanges = true,
+                    lastSyncedAt = now,
+                    lastSyncedRevision = res.revision,
+                    lastSyncMessage = statusMsg
+                )
+                saveCloudSyncSettings(newSettings)
+                _syncStatus.value = CloudSyncStatus(
+                    isSyncing = false,
+                    lastSuccess = true,
+                    message = statusMsg,
+                    lastSyncedAt = now,
+                    revision = res.revision
+                )
+
+                val remoteBundle = res.bundle
+                if (remoteBundle != null) {
+                    val hadLocalBills = dao.getAllInvoices().isNotEmpty()
+                    if (!hadLocalBills) {
+                        // Clean up fresh-install placeholder profile/admin if remote workspace uses different IDs
+                        if (remoteBundle.profiles.isNotEmpty() && remoteBundle.profiles.none { it.id == "default" }) {
+                            dao.deleteProfile("default")
+                        }
+                        if (remoteBundle.users.isNotEmpty() && remoteBundle.users.none { it.id == DEFAULT_ADMIN_ID }) {
+                            dao.deleteUser(DEFAULT_ADMIN_ID)
+                        }
+                    }
+                    applyMergedBundle(remoteBundle)
+                    val remoteActive = remoteBundle.profiles.firstOrNull { it.isActive } ?: remoteBundle.profiles.firstOrNull()
+                    if (remoteActive != null) {
+                        dao.setActiveProfile(remoteActive.id)
+                    }
+                }
+
+                // Resolve authenticated user from synced Room DB or create from login response
+                val syncedUsers = dao.getAllUsers().map { it.toDomain(json) }
+                val matched = syncedUsers.firstOrNull { it.id == res.user.id }
+                    ?: syncedUsers.firstOrNull { it.username.equals(res.user.username, ignoreCase = true) }
+                    ?: run {
+                        val parsedRole = runCatching { UserRole.valueOf(res.user.role.uppercase()) }.getOrDefault(expectedRole)
+                        val fallback = AppUser(
+                            id = res.user.id.ifBlank { "usr_${UUID.randomUUID().toString().take(8)}" },
+                            displayName = res.user.displayName.ifBlank { res.user.username },
+                            username = res.user.username.lowercase(),
+                            role = parsedRole,
+                            permissions = when (parsedRole) {
+                                UserRole.ADMIN -> UserPermissions.fullAdmin()
+                                UserRole.MANAGER -> UserPermissions.defaultManager()
+                                UserRole.USER -> UserPermissions.defaultStaff()
+                            },
+                            active = true
+                        )
+                        dao.upsertUser(fallback.toEntity(json))
+                        fallback
+                    }
+
+                setLoggedInUserId(matched.id)
+                Result.success(matched)
+            }
+        }
+    }
+
+    suspend fun logoutCurrentUser() {
+        setLoggedInUserId(null)
+        val cfg = cloudSyncSettingsFlow.first()
+        // Revoke local per-user session token on sign-out while keeping Server URL & Workspace ID remembered
+        if (cfg.apiKey.startsWith("gst1.")) {
+            saveCloudSyncSettings(
+                cfg.copy(
+                    enabled = false,
+                    apiKey = "",
+                    lastSyncMessage = "Signed out — sign in to resume sync"
+                )
+            )
+        }
     }
 
     suspend fun saveUser(user: AppUser, newPlainPassword: String? = null): Result<AppUser> {
@@ -292,6 +452,19 @@ class BillingRepository(
         dao.upsertUser(finalUser.toEntity(json))
         clearTombstone("user", id)
         scheduleAutoSync()
+        // Push new/updated team member to cloud server right away if sync is enabled
+        val syncCfg = cloudSyncSettingsFlow.first()
+        if (syncCfg.enabled && syncCfg.apiKey.isNotBlank()) {
+            repoScope.launch {
+                try {
+                    syncWithCloud(pushLocal = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e("BillingRepository", "Immediate user sync failed", t)
+                }
+            }
+        }
         return Result.success(finalUser)
     }
 
@@ -867,6 +1040,7 @@ class BillingRepository(
             cashEntries = dao.getAllCashEntries().map { it.toDomain() },
             recurring = dao.getAllRecurring().mapNotNull { runCatching { json.decodeFromString<RecurringTemplate>(it.payloadJson) }.getOrNull() },
             users = dao.getAllUsers().map { it.toDomain(json) },
+            rawMaterials = dao.getAllRawMaterials().map { it.toDomain() },
             deletedIds = getDeletedIdsMap(),
             numberSettings = numberSettingsFlow.first(),
             stockAlertSettings = stockAlertSettingsFlow.first()
@@ -884,6 +1058,7 @@ class BillingRepository(
                     "bill" -> dao.purgeInvoice(id)
                     "client" -> dao.deleteClient(id)
                     "product" -> dao.deleteProduct(id)
+                    "raw_material" -> dao.deleteRawMaterial(id)
                     "purchase" -> dao.deletePurchase(id)
                     "expense" -> dao.deleteExpense(id)
                     "receipt" -> dao.deleteReceipt(id)
@@ -896,6 +1071,7 @@ class BillingRepository(
         bundle.profiles.forEach { dao.upsertProfile(it.toEntity()) }
         bundle.clients.forEach { dao.upsertClient(it.toEntity()) }
         bundle.products.forEach { dao.upsertProduct(it.toEntity()) }
+        bundle.rawMaterials.forEach { dao.upsertRawMaterial(it.toEntity()) }
         bundle.bills.forEach { dao.upsertInvoice(it.toEntity(json.encodeToString(it))) }
         bundle.purchases.forEach { dao.upsertPurchase(it.toEntity(json.encodeToString(it))) }
         bundle.expenses.forEach { dao.upsertExpense(it.toEntity()) }
@@ -1010,6 +1186,7 @@ class BillingRepository(
         bundle.profiles.forEach { dao.upsertProfile(it.toEntity()); count++ }
         bundle.clients.forEach { dao.upsertClient(it.toEntity()); count++ }
         bundle.products.forEach { dao.upsertProduct(it.toEntity()); count++ }
+        bundle.rawMaterials.forEach { dao.upsertRawMaterial(it.toEntity()); count++ }
         bundle.bills.forEach { dao.upsertInvoice(it.toEntity(json.encodeToString(it))); count++ }
         bundle.purchases.forEach { dao.upsertPurchase(it.toEntity(json.encodeToString(it))); count++ }
         bundle.expenses.forEach { dao.upsertExpense(it.toEntity()); count++ }

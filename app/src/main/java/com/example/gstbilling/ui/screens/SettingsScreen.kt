@@ -1,5 +1,9 @@
 package com.example.gstbilling.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -44,6 +48,7 @@ import com.example.gstbilling.ui.components.DropdownSelector
 import com.example.gstbilling.ui.components.SectionCard
 import com.example.gstbilling.ui.theme.StatusOverdue
 import com.example.gstbilling.ui.theme.StatusPaid
+import com.example.gstbilling.utils.CloudSyncManager
 import com.example.gstbilling.utils.InvoicePdfGenerator
 import com.example.gstbilling.utils.LogoUtils
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -755,6 +760,52 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                         Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(if (syncStatus.isSyncing) "Syncing..." else "Sync Now")
+                    }
+                }
+                val linkCode = remember(draftSync.serverUrl, draftSync.workspaceId) {
+                    CloudSyncManager.encodeTeamLinkCode(draftSync.serverUrl, draftSync.workspaceId)
+                }
+                if (linkCode.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Link Manager & Staff Phones (No Secret Key Exposed)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Team Link Code", linkCode))
+                                viewModel.notify("Team Link Code copied!")
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("settings_copy_team_link")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy Link Code")
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val inviteText = "GST Billing App — Team Login Code:\n$linkCode\n\nOpen app -> choose Manager or Staff -> paste this code -> sign in with your Username & Password."
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, inviteText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Team Link Code"))
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("settings_share_team_link")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share Invite")
+                        }
                     }
                 }
             }

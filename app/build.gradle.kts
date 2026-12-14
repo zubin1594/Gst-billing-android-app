@@ -17,6 +17,11 @@ android {
         versionName = "1.10.88"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val defaultSyncUrl = (System.getenv("DEFAULT_SYNC_SERVER_URL") ?: "").trim().replace("\"", "\\\"")
+        val defaultSyncWorkspace = (System.getenv("DEFAULT_SYNC_WORKSPACE_ID") ?: "").trim().replace("\"", "\\\"")
+        buildConfigField("String", "DEFAULT_SYNC_SERVER_URL", "\"$defaultSyncUrl\"")
+        buildConfigField("String", "DEFAULT_SYNC_WORKSPACE_ID", "\"$defaultSyncWorkspace\"")
     }
 
     signingConfigs {

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: gst-billing-sync
+    runtime: node
+    rootDir: cloud-hosting/node
+    buildCommand: ""
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: SYNC_API_KEY
+        generateValue: true
+      - key: MAX_PAYLOAD_BYTES
+        value: "10485760"
