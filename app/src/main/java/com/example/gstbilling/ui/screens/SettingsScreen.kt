@@ -698,7 +698,7 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                     value = draftSync.serverUrl,
                     onValueChange = { draftSync = draftSync.copy(serverUrl = it.trim()) },
                     label = { Text("SQL Admin Panel Server URL *") },
-                    placeholder = { Text("https://your-panel.onrender.com/sync") },
+                    placeholder = { Text("https://yourdomain.com/gst-admin/sync.php") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("cloud_sync_url_input")

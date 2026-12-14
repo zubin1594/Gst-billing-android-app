@@ -1,0 +1,32 @@
+# GST Billing Commercial PHP + MySQL Admin Panel — Apache / LiteSpeed Rules
+
+# 1. Disable directory listing
+Options -Indexes
+
+# 2. Forward Authorization header to PHP (critical on cPanel / Hostinger / CGI / FastCGI)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Authorization} ^(.*)
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+</IfModule>
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# 3. Block direct web access to private config, database helpers, SQL schema & docs
+<FilesMatch "^(config\.php|config\.sample\.php|db\.php|schema\.sql|README\.md|\.env.*)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# 4. Security headers
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "no-referrer"
+</IfModule>

@@ -337,7 +337,7 @@ fun LoginGateScreen(viewModel: BillingViewModel) {
                                     }
                                 },
                                 label = { Text("SQL Admin Panel URL *") },
-                                placeholder = { Text("https://your-panel.onrender.com") },
+                                placeholder = { Text("https://yourdomain.com/gst-admin/sync.php") },
                                 singleLine = true,
                                 trailingIcon = if (hasServerUrl) {
                                     {

@@ -101,10 +101,14 @@ object CloudSyncManager {
         if (raw.isBlank()) return ""
         val uri = runCatching { URI(raw) }.getOrNull() ?: return raw
         val path = uri.path.orEmpty()
-        return if (path.isBlank() || path == "/") {
-            raw.trimEnd('/') + "/sync"
-        } else {
-            raw
+        return when {
+            path.endsWith("/index.php", ignoreCase = true) ->
+                raw.dropLast("index.php".length) + "sync.php"
+            path.endsWith("/") && path.length > 1 ->
+                raw + "sync.php"
+            path.isBlank() || path == "/" ->
+                raw.trimEnd('/') + "/sync.php"
+            else -> raw
         }
     }
 
@@ -264,7 +268,8 @@ object CloudSyncManager {
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
-                setRequestProperty("X-Sync-Workspace", settings.workspaceId.trim())
+                setRequestProperty("X-Auth-Token", settings.apiKey.trim())
+                setRequestProperty("X-Sync-Workspace", settings.workspaceId.trim().lowercase())
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -319,7 +324,8 @@ object CloudSyncManager {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
-                setRequestProperty("X-Sync-Workspace", settings.workspaceId.trim())
+                setRequestProperty("X-Auth-Token", settings.apiKey.trim())
+                setRequestProperty("X-Sync-Workspace", settings.workspaceId.trim().lowercase())
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(payload)
