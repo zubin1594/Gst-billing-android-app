@@ -1,0 +1,15 @@
+{
+  "name": "gst-billing-sql-admin-panel",
+  "version": "1.0.0",
+  "description": "Commercial Multi-Tenant SQL Admin Panel & Cloud Sync Backend for GST Billing CRM Android App",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

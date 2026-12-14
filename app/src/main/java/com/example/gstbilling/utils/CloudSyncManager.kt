@@ -96,9 +96,21 @@ object CloudSyncManager {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
 
+    fun normalizeServerUrl(serverUrl: String): String {
+        val raw = serverUrl.trim()
+        if (raw.isBlank()) return ""
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return raw
+        val path = uri.path.orEmpty()
+        return if (path.isBlank() || path == "/") {
+            raw.trimEnd('/') + "/sync"
+        } else {
+            raw
+        }
+    }
+
     fun validateServerAndWorkspace(serverUrl: String, workspaceId: String): String? {
-        val urlText = serverUrl.trim()
-        if (urlText.isBlank()) return "Enter your Cloud Sync Server URL"
+        val urlText = normalizeServerUrl(serverUrl)
+        if (urlText.isBlank()) return "Enter your SQL Admin Panel Server URL"
         val uri = runCatching { URI(urlText) }.getOrNull() ?: return "Invalid Server URL format"
         val scheme = uri.scheme?.lowercase()
         if (scheme != "https" && scheme != "http") {
@@ -107,7 +119,7 @@ object CloudSyncManager {
         if (uri.host.isNullOrBlank()) return "Server URL must include a valid domain or host"
         val workspace = workspaceId.trim()
         if (!workspaceRegex.matches(workspace)) {
-            return "Workspace ID must be 3–40 characters (letters, numbers, _ or -)"
+            return "Company Code must be 3–40 characters (letters, numbers, _ or -)"
         }
         return null
     }
@@ -115,18 +127,18 @@ object CloudSyncManager {
     fun validateSettings(settings: CloudSyncSettings): String? {
         validateServerAndWorkspace(settings.serverUrl, settings.workspaceId)?.let { return it }
         if (settings.apiKey.trim().length < 8) {
-            return "Secret API Key or Session Token is missing"
+            return "Session Token or Secret API Key is missing. Please sign in again."
         }
         return null
     }
 
     /**
-     * Generates a safe shareable Team Link Code containing ONLY Server URL + Workspace ID
-     * (never includes the Admin master SYNC_API_KEY).
+     * Generates a safe shareable Team Link Code containing ONLY Server URL + Company Code
+     * (never includes any Admin master SYNC_API_KEY).
      */
     fun encodeTeamLinkCode(serverUrl: String, workspaceId: String): String {
-        val cleanUrl = serverUrl.trim()
-        val cleanWs = workspaceId.trim()
+        val cleanUrl = normalizeServerUrl(serverUrl)
+        val cleanWs = workspaceId.trim().lowercase()
         if (cleanUrl.isBlank() || cleanWs.isBlank()) return ""
         val rawJson = json.encodeToString(TeamLinkPayload(u = cleanUrl, w = cleanWs))
         val encoded = Base64.encodeToString(rawJson.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -142,15 +154,15 @@ object CloudSyncManager {
         return runCatching {
             val decodedBytes = Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP)
             val payload = json.decodeFromString<TeamLinkPayload>(String(decodedBytes, Charsets.UTF_8))
-            val url = payload.u.trim()
-            val ws = payload.w.trim()
+            val url = normalizeServerUrl(payload.u)
+            val ws = payload.w.trim().lowercase()
             if (validateServerAndWorkspace(url, ws) == null) url to ws else null
         }.getOrNull()
     }
 
     private fun buildEndpointUrl(serverUrl: String, workspaceId: String, action: String? = null): String {
-        val base = serverUrl.trim()
-        val encodedWs = URLEncoder.encode(workspaceId.trim(), "UTF-8")
+        val base = normalizeServerUrl(serverUrl)
+        val encodedWs = URLEncoder.encode(workspaceId.trim().lowercase(), "UTF-8")
         val separator = if (base.contains("?")) "&" else "?"
         val actionParam = if (!action.isNullOrBlank()) "&action=${URLEncoder.encode(action, "UTF-8")}" else ""
         return "${base}${separator}workspace=${encodedWs}${actionParam}"

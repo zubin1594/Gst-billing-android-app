@@ -697,8 +697,8 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                 OutlinedTextField(
                     value = draftSync.serverUrl,
                     onValueChange = { draftSync = draftSync.copy(serverUrl = it.trim()) },
-                    label = { Text("Sync Server URL *") },
-                    placeholder = { Text("https://yourdomain.com/gst-sync/sync.php") },
+                    label = { Text("SQL Admin Panel Server URL *") },
+                    placeholder = { Text("https://your-panel.onrender.com/sync") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("cloud_sync_url_input")
@@ -707,9 +707,9 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = draftSync.workspaceId,
-                        onValueChange = { draftSync = draftSync.copy(workspaceId = it.replace(" ", "")) },
-                        label = { Text("Workspace ID *") },
-                        placeholder = { Text("my-company-01") },
+                        onValueChange = { draftSync = draftSync.copy(workspaceId = it.replace(" ", "").lowercase()) },
+                        label = { Text("Company Code *") },
+                        placeholder = { Text("APEX01") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f).testTag("cloud_sync_workspace_input")
@@ -717,7 +717,7 @@ fun SettingsScreen(viewModel: BillingViewModel) {
                     OutlinedTextField(
                         value = draftSync.apiKey,
                         onValueChange = { draftSync = draftSync.copy(apiKey = it.trim()) },
-                        label = { Text("Secret API Key *") },
+                        label = { Text("Session Token / Key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         shape = RoundedCornerShape(14.dp),
