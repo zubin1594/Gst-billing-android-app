@@ -883,6 +883,20 @@ class BillingViewModel(private val repo: BillingRepository) : ViewModel() {
         }
     }
 
+    fun loadSampleBusinessData(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repo.loadSampleBusinessData() }
+                .onSuccess {
+                    notify("Sample business data loaded successfully")
+                    onComplete(true)
+                }
+                .onFailure {
+                    notify("Failed to load sample data: ${it.message}")
+                    onComplete(false)
+                }
+        }
+    }
+
     class Factory(private val repo: BillingRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = BillingViewModel(repo) as T

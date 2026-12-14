@@ -984,6 +984,192 @@ class BillingRepository(
         return count
     }
 
+    suspend fun loadSampleBusinessData() {
+        val prof = activeProfileFlow.first()
+        val today = GstEngine.localToday()
+
+        val sampleProducts = listOf(
+            ProductRecord(
+                id = "prod_sample_1",
+                kind = "goods",
+                name = "Industrial Brass Valve 1/2\"",
+                hsn = "848180",
+                sellingPrice = 450.0,
+                purchasePrice = 320.0,
+                taxPercent = 18.0,
+                unit = "Pcs",
+                stock = 150.0,
+                category = "Hardware",
+                isManufactured = true
+            ),
+            ProductRecord(
+                id = "prod_sample_2",
+                kind = "goods",
+                name = "Stainless Steel Screws M6 (Box of 100)",
+                hsn = "731815",
+                sellingPrice = 280.0,
+                purchasePrice = 190.0,
+                taxPercent = 18.0,
+                unit = "Box",
+                stock = 85.0,
+                category = "Fasteners"
+            ),
+            ProductRecord(
+                id = "prod_sample_3",
+                kind = "service",
+                name = "Machine Service & Annual Maintenance",
+                hsn = "998719",
+                sellingPrice = 2500.0,
+                taxPercent = 18.0,
+                unit = "Hours",
+                category = "Services"
+            ),
+            ProductRecord(
+                id = "prod_sample_4",
+                kind = "goods",
+                name = "Precision Aluminum Sheet 5mm",
+                hsn = "760612",
+                sellingPrice = 1250.0,
+                purchasePrice = 850.0,
+                taxPercent = 18.0,
+                unit = "Pcs",
+                stock = 40.0,
+                category = "Raw Metal"
+            )
+        )
+        sampleProducts.forEach { dao.upsertProduct(it.toEntity()) }
+
+        val sampleClients = listOf(
+            ClientRecord(
+                id = "client_sample_1",
+                name = "Apex Engineering Works",
+                gstin = "27AAACA1234A1Z5",
+                phone = "9820011223",
+                email = "contact@apexengineering.com",
+                address = "Plot 42, MIDC Industrial Area",
+                state = "Maharashtra",
+                partyType = "customer"
+            ),
+            ClientRecord(
+                id = "client_sample_2",
+                name = "Bharat Metals & Alloys",
+                gstin = "24AABCB5678B1Z2",
+                phone = "9898012345",
+                email = "orders@bharatalloys.com",
+                address = "GIDC Estate, Phase 2",
+                state = "Gujarat",
+                partyType = "supplier"
+            ),
+            ClientRecord(
+                id = "client_sample_3",
+                name = "Shree Krishna Traders",
+                gstin = "27AADCS9988C1Z1",
+                phone = "9819098765",
+                email = "info@shreekrishnatraders.com",
+                address = "Shop 12, Market Yard",
+                state = "Maharashtra",
+                partyType = "both"
+            )
+        )
+        sampleClients.forEach { dao.upsertClient(it.toEntity()) }
+
+        val sampleRawMaterials = listOf(
+            RawMaterialItem(
+                id = "rm_sample_1",
+                finalProductId = "prod_sample_1",
+                finalProductName = "Industrial Brass Valve 1/2\"",
+                rawMaterialName = "Brass Hex Rod 20mm",
+                itemCode = "RM-BRS-20",
+                stock = 250.0,
+                unit = "Kg",
+                purchaseDate = today,
+                purchasePrice = 480.0,
+                qtyRequiredPerUnit = 0.35,
+                supplierName = "Bharat Metals & Alloys"
+            ),
+            RawMaterialItem(
+                id = "rm_sample_2",
+                finalProductId = "prod_sample_1",
+                finalProductName = "Industrial Brass Valve 1/2\"",
+                rawMaterialName = "Rubber O-Ring Seal 12mm",
+                itemCode = "RM-ORG-12",
+                stock = 600.0,
+                unit = "Pcs",
+                purchaseDate = today,
+                purchasePrice = 5.0,
+                qtyRequiredPerUnit = 1.0,
+                supplierName = "Bharat Metals & Alloys"
+            )
+        )
+        sampleRawMaterials.forEach { dao.upsertRawMaterial(it.toEntity()) }
+
+        val line1 = InvoiceLineItem(
+            id = "line_sample_1",
+            productId = "prod_sample_1",
+            name = "Industrial Brass Valve 1/2\"",
+            hsn = "848180",
+            quantity = 10.0,
+            unit = "Pcs",
+            rate = 450.0,
+            taxPercent = 18.0
+        )
+        val totals = GstEngine.computeInvoiceTotals(
+            items = listOf(line1),
+            profile = prof,
+            clientState = "Maharashtra",
+            clientGstin = "27AAACA1234A1Z5",
+            clientCountry = "India",
+            clientIsSez = false,
+            placeOfSupply = "Maharashtra",
+            options = InvoiceOptions()
+        )
+        val sampleBill = BillDocument(
+            id = "bill_sample_1",
+            profileId = prof.id,
+            invoiceNumber = "INV-001",
+            invoiceType = InvoiceType.TAX_INVOICE.key,
+            invoiceDate = today,
+            dueDate = today,
+            status = "paid",
+            clientId = "client_sample_1",
+            clientName = "Apex Engineering Works",
+            clientGstin = "27AAACA1234A1Z5",
+            clientState = "Maharashtra",
+            clientAddress = "Plot 42, MIDC Industrial Area",
+            clientPhone = "9820011223",
+            items = listOf(line1),
+            totals = totals,
+            paidAmount = totals.total,
+            payments = listOf(
+                InvoicePayment(
+                    id = "pay_sample_1",
+                    amount = totals.total,
+                    date = today,
+                    mode = "bank-transfer"
+                )
+            )
+        )
+        dao.upsertInvoice(sampleBill.toEntity(json.encodeToString(sampleBill)))
+
+        val sampleExpense = ExpenseRecord(
+            id = "exp_sample_1",
+            profileId = prof.id,
+            date = today,
+            description = "Workshop Electricity & Power Bill",
+            category = "Utilities",
+            itrHead = "business",
+            amount = 4500.0,
+            gstAmount = 810.0,
+            paymentMode = "Bank Transfer",
+            paymentStatus = "paid",
+            paidAmount = 4500.0,
+            vendorName = "State Electricity Board"
+        )
+        dao.upsertExpense(sampleExpense.toEntity())
+
+        scheduleAutoSync()
+    }
+
     companion object {
         const val DEFAULT_ADMIN_ID = "admin_default"
         private const val META_NUMBER_SETTINGS = "invoice_number_settings"

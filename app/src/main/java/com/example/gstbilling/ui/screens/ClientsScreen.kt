@@ -78,19 +78,24 @@ fun ClientsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+            ) {
                 StatKpiCard(
                     label = "Total Clients",
                     value = clients.size.toString(),
+                    subtitle = "Active parties",
                     icon = Icons.Default.People,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 StatKpiCard(
                     label = "Total Receivable",
                     value = GstEngine.formatCurrency(statsByClient.values.sumOf { it.second }),
+                    subtitle = "Pending due",
                     accentColor = StatusOverdue,
                     icon = Icons.Default.AccountBalanceWallet,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
         }
@@ -122,21 +127,25 @@ fun ClientsScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(selected = partyFilter == "all", onClick = { partyFilter = "all" }, label = { Text("All (${clients.size})") })
-                    FilterChip(
+                    CrmSegmentedPill(
+                        selected = partyFilter == "all",
+                        label = "All (${clients.size})",
+                        onClick = { partyFilter = "all" }
+                    )
+                    CrmSegmentedPill(
                         selected = partyFilter == "customer",
-                        onClick = { partyFilter = "customer" },
-                        label = { Text("Customers (${clients.count { it.partyType == "customer" || it.partyType == "both" }})") }
+                        label = "Customers (${clients.count { it.partyType == "customer" || it.partyType == "both" }})",
+                        onClick = { partyFilter = "customer" }
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = partyFilter == "supplier",
-                        onClick = { partyFilter = "supplier" },
-                        label = { Text("Suppliers (${clients.count { it.partyType == "supplier" || it.partyType == "both" }})") }
+                        label = "Suppliers (${clients.count { it.partyType == "supplier" || it.partyType == "both" }})",
+                        onClick = { partyFilter = "supplier" }
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = partyFilter == "both",
-                        onClick = { partyFilter = "both" },
-                        label = { Text("Both (${clients.count { it.partyType == "both" }})") }
+                        label = "Both (${clients.count { it.partyType == "both" }})",
+                        onClick = { partyFilter = "both" }
                     )
                 }
         }
@@ -287,25 +296,22 @@ private fun ClientFormDialog(
             ) {
                 Text("Party Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = partyType == "customer",
+                        label = "Customer",
                         onClick = { partyType = "customer" },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Customer", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = partyType == "supplier",
+                        label = "Supplier",
                         onClick = { partyType = "supplier" },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Supplier", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    CrmSegmentedPill(
                         selected = partyType == "both",
+                        label = "Both",
                         onClick = { partyType = "both" },
-                        shape = RoundedCornerShape(50),
-                        label = { Text("Both", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = Modifier.weight(1f)
                     )
                 }

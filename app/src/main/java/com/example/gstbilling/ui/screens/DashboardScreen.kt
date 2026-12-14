@@ -130,14 +130,17 @@ fun DashboardScreen(
         // KPI 2x2 Grid
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+                ) {
                     StatKpiCard(
                         label = "Total Sales",
                         value = GstEngine.formatCurrency(kpis[0]),
                         subtitle = "${bills.count { GstEngine.salesSign(it) != 0 }} bills",
                         accentColor = MaterialTheme.colorScheme.primary,
                         icon = Icons.Default.ReceiptLong,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     StatKpiCard(
                         label = "Collected",
@@ -145,17 +148,20 @@ fun DashboardScreen(
                         subtitle = "Received",
                         accentColor = StatusPaid,
                         icon = Icons.Default.CheckCircle,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+                ) {
                     StatKpiCard(
                         label = "Pending",
                         value = GstEngine.formatCurrency(kpis[2]),
                         subtitle = "Receivable",
                         accentColor = StatusUnpaid,
                         icon = Icons.Default.Schedule,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     StatKpiCard(
                         label = "Overdue",
@@ -163,7 +169,7 @@ fun DashboardScreen(
                         subtitle = "${kpis[4].toInt()} overdue",
                         accentColor = StatusOverdue,
                         icon = Icons.Default.Warning,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
             }

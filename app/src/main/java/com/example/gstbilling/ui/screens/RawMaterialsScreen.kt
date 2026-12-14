@@ -75,13 +75,16 @@ fun RawMaterialsScreen(viewModel: BillingViewModel) {
     ) {
         // KPI Summary Cards
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+            ) {
                 StatKpiCard(
                     label = "Total Raw Materials",
                     value = totalItemsCount.toString(),
                     subtitle = "${trimDouble(totalStockSum)} total stock",
                     icon = Icons.Default.Build,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 StatKpiCard(
                     label = "Inventory Value",
@@ -89,7 +92,7 @@ fun RawMaterialsScreen(viewModel: BillingViewModel) {
                     subtitle = if (lowStockCount > 0) "$lowStockCount items low" else "Healthy inventory",
                     accentColor = if (lowStockCount > 0) StatusUnpaid else StatusPaid,
                     icon = Icons.Default.Inventory2,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
         }
@@ -134,17 +137,17 @@ fun RawMaterialsScreen(viewModel: BillingViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
+                        CrmSegmentedPill(
                             selected = selectedProductId == "all",
-                            onClick = { selectedProductId = "all" },
-                            label = { Text("All Products (${rawMaterials.size})") }
+                            label = "All Products (${rawMaterials.size})",
+                            onClick = { selectedProductId = "all" }
                         )
                         manufacturedProducts.forEach { prod ->
                             val count = rawMaterials.count { it.finalProductId == prod.id }
-                            FilterChip(
+                            CrmSegmentedPill(
                                 selected = selectedProductId == prod.id,
-                                onClick = { selectedProductId = prod.id },
-                                label = { Text("${prod.name} ($count)") }
+                                label = "${prod.name} ($count)",
+                                onClick = { selectedProductId = prod.id }
                             )
                         }
                     }
@@ -403,7 +406,8 @@ private fun RawMaterialEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Raw Material" else "Edit Raw Material") },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text(if (initial.id.isBlank()) "Add Raw Material" else "Edit Raw Material", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -519,7 +523,7 @@ private fun RawMaterialEditorDialog(
                             supplierName = it
                             supplierDropdownExpanded = true
                         },
-                        label = { Text("Supplier Name (optional)") },
+                        label = { Text("Supplier Name (optional)", maxLines = 1) },
                         placeholder = { Text("Search or type supplier...") },
                         trailingIcon = {
                             if (suppliers.isNotEmpty()) {
@@ -529,7 +533,7 @@ private fun RawMaterialEditorDialog(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     DropdownMenu(
@@ -565,9 +569,9 @@ private fun RawMaterialEditorDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notes / Specifications") },
+                    label = { Text("Notes / Specifications", maxLines = 1) },
                     maxLines = 2,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

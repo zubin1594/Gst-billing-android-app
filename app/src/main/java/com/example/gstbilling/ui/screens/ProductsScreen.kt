@@ -64,20 +64,24 @@ fun ProductsScreen(viewModel: BillingViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+            ) {
                 StatKpiCard(
                     label = "Catalog Items",
                     value = products.size.toString(),
                     subtitle = "$lowCount low stock",
                     accentColor = if (lowCount > 0) StatusUnpaid else StatusPaid,
                     icon = Icons.Default.Inventory2,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 StatKpiCard(
                     label = "Stock Valuation",
                     value = GstEngine.formatCurrency(stockValue),
+                    subtitle = "${products.count { it.kind != "service" }} goods tracked",
                     icon = Icons.Default.Assessment,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
         }

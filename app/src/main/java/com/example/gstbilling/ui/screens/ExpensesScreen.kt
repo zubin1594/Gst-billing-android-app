@@ -74,14 +74,17 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
+            ) {
                 StatKpiCard(
                     label = "Total Expenses",
                     value = GstEngine.formatCurrency(totalAmt),
                     subtitle = "${expenses.size} entries",
                     accentColor = StatusOverdue,
                     icon = Icons.Default.AccountBalanceWallet,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 StatKpiCard(
                     label = if (perms.canViewCashAndBank) "Live Bank Balance" else "Bank Expenses",
@@ -89,7 +92,7 @@ fun ExpensesScreen(viewModel: BillingViewModel) {
                     subtitle = "Bank spent: ${GstEngine.formatCurrency(bankDeducted)}",
                     accentColor = if (bankBalance >= 0) StatusPaid else StatusOverdue,
                     icon = Icons.Default.AccountBalance,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
         }

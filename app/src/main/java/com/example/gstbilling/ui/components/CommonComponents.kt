@@ -410,10 +410,10 @@ fun <T> DropdownSelector(
             value = selectedLabel,
             onValueChange = {},
             readOnly = true,
-            label = { Text(label) },
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = "Expand $label") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             singleLine = true
         )
         Box(
@@ -436,6 +436,66 @@ fun <T> DropdownSelector(
                     }
                 )
             }
+        }
+    }
+}
+
+/**
+ * Symmetrical, fixed-height neumorphic rounded pill selector that prevents awkward text-wrapping
+ * and works cleanly both in equal-weight dialog rows and in horizontal filter rows.
+ */
+@Composable
+fun CrmSegmentedPill(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    testTag: String = ""
+) {
+    val shape = RoundedCornerShape(50)
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val border = if (selected) {
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = bg,
+        contentColor = contentColor,
+        border = border,
+        modifier = modifier
+            .height(42.dp)
+            .shadow(
+                elevation = if (selected) 3.dp else 1.dp,
+                shape = shape,
+                spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+            )
+            .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
